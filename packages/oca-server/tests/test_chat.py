@@ -68,3 +68,11 @@ def test_auth_status(tmp_path: Path) -> None:
         ws.send_json({"type": "prompt", "text": "auth"})
         events = receive_until(ws, "done")
     assert {"type": "auth", "state": "unauthenticated"} in events
+
+
+def test_mcp_server_knows_the_workspace(tmp_path: Path) -> None:
+    with make_client(tmp_path) as client, client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "prompt", "text": "mcp"})
+        events = receive_until(ws, "done")
+    assert agent_text(events) == f"OCA_WORKSPACE={tmp_path.resolve()}"
