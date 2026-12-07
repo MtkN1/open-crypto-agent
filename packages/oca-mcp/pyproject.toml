@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Open Crypto Agent MCP server."
 requires-python = ">=3.14"
 dependencies = [
-    "mcp>=2.3.0",
+    "fastmcp>=4.2.7",
     "oca-core",
 ]
 
