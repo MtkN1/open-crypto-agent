@@ -68,6 +68,8 @@ class Coordinator:
             cwd=self.cwd,
             # Show the agent's logs in our console.
             transport_kwargs={"stderr": None, "limit": STDIO_LIMIT},
+            # Claude Agent sends "auth/status_update", which is still unstable in ACP.
+            use_unstable_protocol=True,
         ) as (conn, _process):
             self._conn = conn
             init = await conn.initialize(
@@ -181,6 +183,9 @@ class Coordinator:
                 )
             case _:
                 pass
+
+    async def auth_status_update(self, state: str, **kwargs: Any) -> None:
+        self._send({"type": "auth", "state": state})
 
     async def request_permission(
         self,

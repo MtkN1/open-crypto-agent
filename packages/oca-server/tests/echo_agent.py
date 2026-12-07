@@ -55,6 +55,9 @@ class EchoAgent:
             )
             outcome = response.outcome
             reply = f"you chose {getattr(outcome, 'option_id', outcome.outcome)}"
+        elif text == "auth":
+            await self.conn.auth_status_update(state="unauthenticated")
+            reply = "sent"
         elif text == "role":
             reply = self.system_prompt
         else:
@@ -67,4 +70,4 @@ class EchoAgent:
 
 
 if __name__ == "__main__":
-    asyncio.run(run_agent(cast(Agent, EchoAgent())))
+    asyncio.run(run_agent(cast(Agent, EchoAgent()), use_unstable_protocol=True))

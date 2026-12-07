@@ -60,3 +60,11 @@ def test_permission(tmp_path: Path) -> None:
         ws.send_json({"type": "permission", "id": request["id"], "optionId": "yes"})
         events = receive_until(ws, "done")
     assert agent_text(events) == "you chose yes"
+
+
+def test_auth_status(tmp_path: Path) -> None:
+    with make_client(tmp_path) as client, client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "prompt", "text": "auth"})
+        events = receive_until(ws, "done")
+    assert {"type": "auth", "state": "unauthenticated"} in events

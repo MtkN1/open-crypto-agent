@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open Crypto Agent</title>
+<link rel="icon" href="data:,">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, sans-serif; background: #f6f6f4; color: #1f1f1f;
@@ -56,6 +57,9 @@ socket.onmessage = (event) => {
   switch (message.type) {
     case "ready":
       statusText.textContent = "coordinator: " + (message.agent || "ACP agent");
+      break;
+    case "auth":
+      if (message.state === "unauthenticated") add("error", "The agent is not logged in. Please log in to it first.");
       break;
     case "user":
       agentMessage = null;
