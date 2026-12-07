@@ -3,7 +3,10 @@ Crypto agent system — trading ideas in, live strategies out.
 
 ## Run
 
+Install [mise](https://mise.jdx.dev/) first. It installs Node.js, pnpm, and uv for this repository.
+
 ```sh
+mise install
 uv sync
 pnpm install
 pnpm build
