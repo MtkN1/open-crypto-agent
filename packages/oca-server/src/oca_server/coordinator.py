@@ -19,6 +19,7 @@ from acp.schema import (
     AllowedOutcome,
     ClientCapabilities,
     DeniedOutcome,
+    EnvVariable,
     Implementation,
     McpServerStdio,
     PermissionOption,
@@ -89,7 +90,7 @@ class Coordinator:
                         name="open-crypto-agent",
                         command=sys.executable,
                         args=["-m", "oca_mcp"],
-                        env=[],
+                        env=[EnvVariable(name="OCA_WORKSPACE", value=str(self.cwd))],
                     )
                 ],
                 system_prompt=(

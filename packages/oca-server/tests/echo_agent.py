@@ -22,6 +22,7 @@ from acp.schema import (
 class EchoAgent:
     def __init__(self) -> None:
         self.system_prompt = ""
+        self.mcp_env = ""
 
     def on_connect(self, conn: Any) -> None:
         self.conn = conn
@@ -37,7 +38,11 @@ class EchoAgent:
             ),
         )
 
-    async def new_session(self, cwd: str, system_prompt: Any = None, **kwargs: Any):
+    async def new_session(
+        self, cwd: str, mcp_servers: Any = None, system_prompt: Any = None, **kwargs: Any
+    ):
+        if mcp_servers:
+            self.mcp_env = " ".join(f"{e.name}={e.value}" for e in mcp_servers[0].env)
         if system_prompt:
             self.system_prompt = system_prompt.content[0].text
         return NewSessionResponse(session_id="s1")
@@ -58,6 +63,8 @@ class EchoAgent:
         elif text == "auth":
             await self.conn.auth_status_update(state="unauthenticated")
             reply = "sent"
+        elif text == "mcp":
+            reply = self.mcp_env
         elif text == "role":
             reply = self.system_prompt
         else:
