@@ -68,3 +68,31 @@ def test_run_agent_with_a_model(tmp_path: Path) -> None:
         assert client.portal.call(coordinator.run_agent, "scout", "model") == "big"
         answer = client.portal.call(coordinator.run_agent, "other", "model")
         assert 'There is no model "huge"' in answer
+
+
+def test_agents_api(tmp_path: Path) -> None:
+    with make_client(tmp_path) as client:
+        body = {"agent": "claude", "model": "big", "prompt": "Look for ideas."}
+        assert client.put("/api/agents/scout", json=body).status_code == 200
+        assert client.put("/api/agents/Bad Name", json=body).status_code == 400
+        data = client.get("/api/agents").json()
+        assert data["agents"] == [{"name": "scout", **body}]
+        assert data["runtimes"] == ["claude"]
+        assert client.delete("/api/agents/scout").status_code == 200
+        assert client.delete("/api/agents/scout").status_code == 404
+        assert client.get("/api/agents").json()["agents"] == []
+
+
+def test_run_from_the_page(tmp_path: Path) -> None:
+    write_agent(tmp_path, "scout", "Look for ideas.")
+    with make_client(tmp_path) as client, client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        response = client.post("/api/agents/scout/runs", json={"task": "hello"})
+        assert response.json()["status"] == "running"
+        while True:
+            run = receive_until(ws, "run")[-1]["run"]
+            if run["status"] != "running":
+                break
+        assert run["status"] == "done"
+        assert run["answer"] == "echo: hello"
+        assert client.post("/api/agents/nobody/runs", json={"task": "x"}).status_code == 404

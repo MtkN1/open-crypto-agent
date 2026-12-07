@@ -6,10 +6,12 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from oca_core.agents import AgentDefinition, delete_agent, load_agents, save_agent
 from oca_mcp.server import create_server
+from pydantic import BaseModel
 
 from oca_server.acp_agent import RUNTIMES
 from oca_server.coordinator import Coordinator
@@ -22,6 +24,16 @@ NO_WEB_PAGE = """<!doctype html>
 <p>Open Crypto Agent is running, but the web page is not built yet.
 Run <code>pnpm install</code> and <code>pnpm build</code>, then reload this page.</p>
 """
+
+
+class AgentBody(BaseModel):
+    agent: str
+    model: str | None = None
+    prompt: str
+
+
+class RunBody(BaseModel):
+    task: str
 
 
 def create_app(
@@ -43,6 +55,39 @@ def create_app(
     app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
     app.state.coordinator = coordinator
     app.mount("/mcp", mcp_app)
+
+    # The agents in app/agents/ of the repository. The page uses these to show and edit them.
+
+    @app.get("/api/agents")
+    async def get_agents() -> dict[str, object]:
+        agents = [
+            {"name": a.name, "agent": a.runtime, "model": a.model, "prompt": a.prompt}
+            for a in load_agents(coordinator.cwd).values()
+        ]
+        return {"agents": agents, "runtimes": sorted(coordinator.runtimes)}
+
+    @app.put("/api/agents/{name}")
+    async def put_agent(name: str, body: AgentBody) -> dict[str, str]:
+        definition = AgentDefinition(
+            name=name, runtime=body.agent, prompt=body.prompt, model=body.model or None
+        )
+        try:
+            save_agent(coordinator.cwd, definition)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        return {"name": name}
+
+    @app.delete("/api/agents/{name}")
+    async def remove_agent(name: str) -> dict[str, str]:
+        if not delete_agent(coordinator.cwd, name):
+            raise HTTPException(404, f'There is no agent "{name}".')
+        return {"name": name}
+
+    @app.post("/api/agents/{name}/runs")
+    async def run_agent(name: str, body: RunBody) -> dict[str, object]:
+        if name not in load_agents(coordinator.cwd):
+            raise HTTPException(404, f'There is no agent "{name}".')
+        return await coordinator.start_run(name, body.task)
 
     @app.websocket("/ws")
     async def chat(websocket: WebSocket) -> None:

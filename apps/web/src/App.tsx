@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import Agents from './Agents.tsx'
 import {
   useChat,
   type ChatState,
@@ -9,18 +10,37 @@ import {
   type Item,
 } from './chat.ts'
 
+type View = 'chat' | 'agents'
+
 export default function App() {
   const { state, send } = useChat()
+  const [view, setView] = useState<View>('chat')
   return (
     <div className="app">
-      <Header state={state} send={send} />
-      <Messages items={state.items} busy={state.busy} send={send} />
-      <Composer state={state} send={send} />
+      <Header state={state} send={send} view={view} setView={setView} />
+      {view === 'chat' ? (
+        <>
+          <Messages items={state.items} busy={state.busy} send={send} />
+          <Composer state={state} send={send} />
+        </>
+      ) : (
+        <Agents state={state} />
+      )}
     </div>
   )
 }
 
-function Header({ state, send }: { state: ChatState; send: (message: ClientMessage) => void }) {
+type HeaderProps = {
+  state: ChatState
+  send: (message: ClientMessage) => void
+  view: View
+  setView: (view: View) => void
+}
+
+function Header({ state, send, view, setView }: HeaderProps) {
+  // Agents can ask for permission while you look at another view. Show it on the tab.
+  const waiting = state.items.filter((item) => item.kind === 'permission' && !item.closed).length
+  const running = Object.values(state.runs).filter((run) => run.status === 'running').length
   const label = {
     connecting: 'Connecting...',
     open: state.agent ? `Coordinator: ${state.agent}` : 'Connected',
@@ -29,6 +49,18 @@ function Header({ state, send }: { state: ChatState; send: (message: ClientMessa
   return (
     <header className="header">
       <h1>Open Crypto Agent</h1>
+      <nav className="tabs">
+        <button type="button" className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>
+          Chat{waiting > 0 && <span className="badge">{waiting}</span>}
+        </button>
+        <button
+          type="button"
+          className={view === 'agents' ? 'active' : ''}
+          onClick={() => setView('agents')}
+        >
+          Agents{running > 0 && <span className="badge quiet">{running}</span>}
+        </button>
+      </nav>
       <span className={`status status-${state.connection}`}>{label}</span>
       <Settings options={state.config} send={send} />
     </header>

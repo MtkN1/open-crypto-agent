@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
@@ -51,6 +52,8 @@ class Coordinator:
         self._turn = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
         self._running = False
+        self._runs: dict[str, Event] = {}
+        self._run_tasks: dict[str, asyncio.Task[None]] = {}
 
     @property
     def agent_name(self) -> str:
@@ -65,7 +68,7 @@ class Coordinator:
                 yield
             finally:
                 self._running = False
-                for task in self._tasks:
+                for task in [*self._tasks, *self._run_tasks.values()]:
                     task.cancel()
 
     # Listeners
@@ -74,6 +77,8 @@ class Coordinator:
         queue: asyncio.Queue[Event] = asyncio.Queue()
         if self._config:
             queue.put_nowait(self._config)
+        for run in self._runs.values():
+            queue.put_nowait({"type": "run", "run": run})
         for event in self._history:
             queue.put_nowait(event)
         self._listeners.add(queue)
@@ -85,6 +90,8 @@ class Coordinator:
     def _send(self, event: Event) -> None:
         if event["type"] == "config":
             self._config = event
+        elif event["type"] == "run":
+            pass  # The runs are kept in self._runs.
         else:
             self._history.append(event)
         for queue in self._listeners:
@@ -166,43 +173,84 @@ class Coordinator:
 
     async def run_agent(self, name: str, task: str) -> str:
         """Start the agent, give it the task, and return its answer."""
+        run = await self.start_run(name, task)
+        await self._run_tasks[run["id"]]
+        return self._runs[run["id"]]["answer"]
+
+    # Runs: one agent doing one task. The page shows them in the agents view.
+
+    def runs(self) -> list[Event]:
+        return list(self._runs.values())
+
+    async def start_run(self, name: str, task: str) -> Event:
+        """Start the agent in the background and return the run. It ends by itself."""
+        run: Event = {
+            "id": uuid.uuid4().hex,
+            "name": name,
+            "task": task,
+            "status": "running",
+            "answer": "",
+            "steps": [],
+            "started": datetime.now(UTC).isoformat(),
+            "ended": None,
+        }
+        self._runs[run["id"]] = run
+        self._send_run(run)
+        job = asyncio.create_task(self._run(run))
+        self._run_tasks[run["id"]] = job
+        job.add_done_callback(lambda _: self._run_tasks.pop(run["id"], None))
+        return run
+
+    def _send_run(self, run: Event) -> None:
+        self._send({"type": "run", "run": dict(run)})
+
+    def _end_run(self, run: Event, status: str, answer: str) -> None:
+        run.update(status=status, answer=answer, ended=datetime.now(UTC).isoformat())
+        self._send_run(run)
+
+    async def _run(self, run: Event) -> None:
+        name = run["name"]
         definition = load_agents(self.cwd).get(name)
         if definition is None:
-            return f'There is no agent "{name}". Make app/agents/{name}.md first.'
+            self._end_run(
+                run, "failed", f'There is no agent "{name}". Make app/agents/{name}.md first.'
+            )
+            return
         command = self.runtimes.get(definition.runtime)
         if command is None:
             known = ", ".join(sorted(self.runtimes))
-            return f'Unknown agent "{definition.runtime}" in {name}.md. Use one of: {known}.'
+            answer = f'Unknown agent "{definition.runtime}" in {name}.md. Use one of: {known}.'
+            self._end_run(run, "failed", answer)
+            return
 
-        run_id = uuid.uuid4().hex
         answer: list[str] = []
+        steps: dict[str, Event] = {}
 
         def on_event(event: Event) -> None:
-            # We keep the answer, and show the tool calls on the page with the agent's name.
+            # We keep the answer and the tool calls in the run.
             match event["type"]:
                 case "text":
                     answer.append(event["text"])
                 case "tool":
-                    title = event["title"] and f"{name}: {event['title']}"
-                    self._send({**event, "id": f"{run_id}-{event['id']}", "title": title})
+                    step = steps.setdefault(event["id"], {"title": "Tool", "status": "pending"})
+                    step["title"] = event["title"] or step["title"]
+                    step["status"] = event["status"] or step["status"]
+                    run["steps"] = list(steps.values())
+                    self._send_run(run)
 
         async def ask(title: str, options: list[PermissionOption]) -> str | None:
             return await self.ask_permission(f"{name}: {title}", options)
 
         agent = AcpAgent(command, self.cwd, definition.prompt, [], on_event, ask)
-        self._send(
-            {"type": "tool", "id": run_id, "title": f"Agent {name}", "status": "in_progress"}
-        )
         try:
             async with agent.run():
                 if definition.model:
                     await agent.set_model(definition.model)
-                stop_reason = await agent.prompt(task)
+                stop_reason = await agent.prompt(run["task"])
         except Exception as error:
-            self._send({"type": "tool", "id": run_id, "title": None, "status": "failed"})
-            return f"The agent {name} failed: {error}"
-        self._send({"type": "tool", "id": run_id, "title": None, "status": "completed"})
+            self._end_run(run, "failed", f"The agent {name} failed: {error}")
+            return
         text = "".join(answer).strip()
         if stop_reason != "end_turn":
             text += f"\n\n(The agent stopped: {stop_reason})"
-        return text
+        self._end_run(run, "done", text)

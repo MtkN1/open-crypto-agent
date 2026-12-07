@@ -13,6 +13,19 @@ export type ServerEvent =
   | { type: 'done'; stopReason: string }
   | { type: 'error'; message: string }
   | { type: 'config'; options: ConfigOption[] }
+  | { type: 'run'; run: Run }
+
+// One agent doing one task.
+export type Run = {
+  id: string
+  name: string
+  task: string
+  status: 'running' | 'done' | 'failed'
+  answer: string
+  steps: { title: string; status: string }[]
+  started: string
+  ended: string | null
+}
 
 // A setting of the coordinator's session, like the model.
 export type ConfigOption = {
@@ -56,6 +69,7 @@ export type ChatState = {
   busy: boolean
   items: Item[]
   config: ConfigOption[]
+  runs: Record<string, Run>
 }
 
 type Action = { type: 'connection'; connection: Connection } | { type: 'event'; event: ServerEvent }
@@ -66,6 +80,7 @@ const initialState: ChatState = {
   busy: false,
   items: [],
   config: [],
+  runs: {},
 }
 
 // Add text to the last item if it is the same kind. Otherwise start a new item.
@@ -81,7 +96,7 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
   switch (event.type) {
     case 'ready':
       // The server sends the whole chat again after this, so we start from empty.
-      return { ...state, agent: event.agent, busy: false, items: [] }
+      return { ...state, agent: event.agent, busy: false, items: [], runs: {} }
     case 'auth':
       if (event.state !== 'unauthenticated') return state
       return {
@@ -146,6 +161,8 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
     }
     case 'config':
       return { ...state, config: event.options }
+    case 'run':
+      return { ...state, runs: { ...state.runs, [event.run.id]: event.run } }
     case 'error':
       return {
         ...state,
