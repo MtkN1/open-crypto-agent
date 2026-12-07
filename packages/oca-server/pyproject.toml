@@ -1,0 +1,16 @@
+[project]
+name = "oca-server"
+version = "0.1.0"
+description = "Open Crypto Agent HTTP API server (FastAPI)."
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.165.2",
+    "oca-core",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+oca-core = { workspace = true }
