@@ -1,11 +1,5 @@
 {
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.26.0",
-      "onFail": "download"
-    }
-  },
+  "name": "open-crypto-agent",
   "packageManager": "pnpm@12.26.0",
   "type": "module",
   "private": true,
@@ -13,6 +7,5 @@
     "dev": "pnpm --filter oca-web dev",
     "build": "pnpm --filter oca-web build",
     "lint": "pnpm --filter oca-web lint"
-  },
-  "name": "open-crypto-agent"
+  }
 }
