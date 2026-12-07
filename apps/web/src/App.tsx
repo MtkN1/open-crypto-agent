@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import Agents from './Agents.tsx'
+import Overview from './Overview.tsx'
 import {
   useChat,
   type ChatState,
@@ -10,22 +11,22 @@ import {
   type Item,
 } from './chat.ts'
 
-type View = 'chat' | 'agents'
+type View = 'overview' | 'chat' | 'agents'
 
 export default function App() {
   const { state, send } = useChat()
-  const [view, setView] = useState<View>('chat')
+  const [view, setView] = useState<View>('overview')
   return (
     <div className="app">
       <Header state={state} send={send} view={view} setView={setView} />
-      {view === 'chat' ? (
+      {view === 'overview' && <Overview state={state} />}
+      {view === 'chat' && (
         <>
           <Messages items={state.items} busy={state.busy} send={send} />
           <Composer state={state} send={send} />
         </>
-      ) : (
-        <Agents state={state} />
       )}
+      {view === 'agents' && <Agents state={state} />}
     </div>
   )
 }
@@ -50,6 +51,13 @@ function Header({ state, send, view, setView }: HeaderProps) {
     <header className="header">
       <h1>Open Crypto Agent</h1>
       <nav className="tabs">
+        <button
+          type="button"
+          className={view === 'overview' ? 'active' : ''}
+          onClick={() => setView('overview')}
+        >
+          Overview
+        </button>
         <button type="button" className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>
           Chat{waiting > 0 && <span className="badge">{waiting}</span>}
         </button>
