@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import Agents from './Agents.tsx'
+import LivePanel from './LivePanel.tsx'
 import Overview from './Overview.tsx'
 import {
   useChat,
@@ -21,10 +22,13 @@ export default function App() {
       <Header state={state} send={send} view={view} setView={setView} />
       {view === 'overview' && <Overview state={state} />}
       {view === 'chat' && (
-        <>
-          <Messages items={state.items} busy={state.busy} send={send} />
-          <Composer state={state} send={send} />
-        </>
+        <div className="chat-layout">
+          <div className="chat-main">
+            <Messages items={state.items} busy={state.busy} send={send} />
+            <Composer state={state} send={send} />
+          </div>
+          <LivePanel />
+        </div>
       )}
       {view === 'agents' && <Agents state={state} />}
     </div>

@@ -917,3 +917,160 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* Chat with the live panel (sample data for the demo) */
+
+.chat-layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.live-panel {
+  width: 380px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.live-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.live-head + .fills {
+  margin-top: 0;
+}
+
+.strategy-card {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.strategy-card-top,
+.strategy-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strategy-card-top .pill {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.strategy-card-bottom {
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.strategy-card-bottom span:last-child {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.live-dot.on {
+  background: var(--ok);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(46 139 87 / 50%);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgb(46 139 87 / 0%);
+  }
+}
+
+.fills {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.fill {
+  display: grid;
+  grid-template-columns: 58px 36px 1fr auto;
+  gap: 6px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  animation: fade-in 0.4s ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.fill-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fill-side {
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.side-buy {
+  color: var(--ok);
+}
+
+.side-sell {
+  color: var(--danger);
+}
+
+.fill-main {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.fill-main small {
+  display: block;
+  font-family: inherit;
+  color: var(--muted);
+}
+
+.fill-pnl {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .live-panel {
+    display: none;
+  }
+}
