@@ -1,115 +1,70 @@
-"""Start an ACP agent as a child process and talk to it as the coordinator."""
+"""The coordinator: the agent the user talks to. It can run other agents."""
 
 import asyncio
-import os
-import sys
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, cast
 
-from acp import PROTOCOL_VERSION, Client, RequestPermissionResponse, spawn_agent_process
-from acp.client.connection import ClientSideConnection
-from acp.schema import (
-    AgentMessageChunk,
-    AgentThoughtChunk,
-    AllowedOutcome,
-    ClientCapabilities,
-    DeniedOutcome,
-    EnvVariable,
-    Implementation,
-    McpServerStdio,
-    PermissionOption,
-    SystemPrompt,
-    TextContentBlock,
-    ToolCallProgress,
-    ToolCallStart,
-    ToolCallUpdate,
-)
+from acp.schema import HttpMcpServer, PermissionOption
+from oca_core.agents import load_agents
 
-type Event = dict[str, Any]
+from oca_server.acp_agent import AcpAgent, Event
 
 ROLE = files("oca_server").joinpath("coordinator.md").read_text()
 
-# Messages from the agent can be large, so we allow up to 50 MB per line.
-STDIO_LIMIT = 50 * 1024 * 1024
-
 
 class Coordinator:
-    """Runs one ACP agent with one session, and sends its events to listeners.
+    """Runs the coordinator agent and sends its events to listeners (the web pages).
 
-    Open Crypto Agent is the ACP client here. The agent can be any ACP agent,
-    for example Claude Agent or Codex.
+    The coordinator can also run the agents in app/agents/ of the repository,
+    with the run_agent tool. Each run starts a new ACP agent.
     """
 
-    def __init__(self, command: list[str], cwd: Path) -> None:
-        self.command = command
+    def __init__(
+        self,
+        command: list[str],
+        cwd: Path,
+        runtimes: dict[str, list[str]],
+        mcp_url: str | None = None,
+    ) -> None:
         self.cwd = cwd.resolve()
-        self.agent_name = ""
-        self._conn: ClientSideConnection | None = None
-        self._session_id = ""
-        self._role_in_first_prompt = False
+        self.runtimes = runtimes
+        mcp_servers = (
+            [HttpMcpServer(name="open-crypto-agent", url=mcp_url, headers=[])] if mcp_url else []
+        )
+        self._agent = AcpAgent(
+            command,
+            self.cwd,
+            ROLE,
+            mcp_servers,
+            self._send,
+            self.ask_permission,
+        )
         self._listeners: set[asyncio.Queue[Event]] = set()
         # All events so far. A new listener gets them first, so a reloaded page shows the chat.
         self._history: list[Event] = []
         self._permissions: dict[str, asyncio.Future[str | None]] = {}
         self._turn = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._running = False
+
+    @property
+    def agent_name(self) -> str:
+        return self._agent.name
 
     @asynccontextmanager
     async def run(self) -> AsyncGenerator[None]:
-        """Start the agent and open a session. Stop the agent at the end."""
-        async with spawn_agent_process(
-            # We only answer the ACP client methods that we need.
-            cast(Client, self),
-            *self.command,
-            # Give the agent the full environment so it can find its login and API keys.
-            env=dict(os.environ),
-            cwd=self.cwd,
-            # Show the agent's logs in our console.
-            transport_kwargs={"stderr": None, "limit": STDIO_LIMIT},
-            # Claude Agent sends "auth/status_update", which is still unstable in ACP.
-            use_unstable_protocol=True,
-        ) as (conn, _process):
-            self._conn = conn
-            init = await conn.initialize(
-                protocol_version=PROTOCOL_VERSION,
-                client_capabilities=ClientCapabilities(),
-                client_info=Implementation(name="open-crypto-agent", version=version("oca-server")),
-            )
-            if init.agent_info:
-                self.agent_name = init.agent_info.title or init.agent_info.name
-            agent_caps = init.agent_capabilities
-            session_caps = agent_caps.session_capabilities if agent_caps else None
-            can_take_role = bool(session_caps and session_caps.system_prompt is not None)
-            session = await conn.new_session(
-                cwd=str(self.cwd),
-                mcp_servers=[
-                    McpServerStdio(
-                        name="open-crypto-agent",
-                        command=sys.executable,
-                        args=["-m", "oca_mcp"],
-                        env=[EnvVariable(name="OCA_WORKSPACE", value=str(self.cwd))],
-                    )
-                ],
-                system_prompt=(
-                    SystemPrompt(mode="append", content=[TextContentBlock(text=ROLE)])
-                    if can_take_role
-                    else None
-                ),
-            )
-            self._session_id = session.session_id
-            # If the agent cannot take a system prompt, we send the role with the first message.
-            self._role_in_first_prompt = not can_take_role
+        """Start the coordinator agent. Stop it at the end."""
+        async with self._agent.run():
+            self._running = True
             try:
                 yield
             finally:
+                self._running = False
                 for task in self._tasks:
                     task.cancel()
-                self._conn = None
 
     # Listeners
 
@@ -131,13 +86,13 @@ class Coordinator:
     # Actions from the user
 
     def start_prompt(self, text: str) -> None:
-        """Send a message to the agent. The answer comes as events."""
+        """Send a message to the coordinator. The answer comes as events."""
         task = asyncio.create_task(self._prompt(text))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _prompt(self, text: str) -> None:
-        if self._conn is None:
+        if not self._running:
             self._send({"type": "error", "message": "The agent is not running."})
             return
         if self._turn.locked():
@@ -145,17 +100,13 @@ class Coordinator:
             return
         async with self._turn:
             self._send({"type": "user", "text": text})
-            blocks: list[Any] = [TextContentBlock(text=text)]
-            if self._role_in_first_prompt:
-                blocks.insert(0, TextContentBlock(text=ROLE))
-                self._role_in_first_prompt = False
             try:
-                result = await self._conn.prompt(session_id=self._session_id, prompt=blocks)
+                stop_reason = await self._agent.prompt(text)
             except Exception as error:
                 self._send({"type": "error", "message": str(error)})
                 self._send({"type": "done", "stopReason": "error"})
                 return
-            self._send({"type": "done", "stopReason": result.stop_reason})
+            self._send({"type": "done", "stopReason": stop_reason})
 
     def answer_permission(self, request_id: str, option_id: str | None) -> None:
         """Answer a permission request. None means the request is cancelled."""
@@ -168,42 +119,13 @@ class Coordinator:
         """Stop the current turn."""
         for request_id in list(self._permissions):
             self.answer_permission(request_id, None)
-        if self._conn is not None:
-            await self._conn.cancel(session_id=self._session_id)
+        await self._agent.cancel()
 
-    # ACP client methods that the agent calls
-
-    async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
-        match update:
-            case AgentMessageChunk(content=TextContentBlock(text=text)):
-                self._send({"type": "text", "text": text})
-            case AgentThoughtChunk(content=TextContentBlock(text=text)):
-                self._send({"type": "thought", "text": text})
-            case ToolCallStart() | ToolCallProgress():
-                self._send(
-                    {
-                        "type": "tool",
-                        "id": update.tool_call_id,
-                        "title": update.title,
-                        "status": update.status,
-                    }
-                )
-            case _:
-                pass
-
-    async def auth_status_update(self, state: str, **kwargs: Any) -> None:
-        self._send({"type": "auth", "state": state})
-
-    async def request_permission(
-        self,
-        session_id: str,
-        tool_call: ToolCallUpdate,
-        options: list[PermissionOption],
-        **kwargs: Any,
-    ) -> RequestPermissionResponse:
+    async def ask_permission(self, title: str, options: list[PermissionOption]) -> str | None:
+        """Show a permission request on the web pages and wait for the answer."""
         if not self._listeners:
             # Nobody can answer, so we say no.
-            return RequestPermissionResponse(outcome=DeniedOutcome())
+            return None
         request_id = uuid.uuid4().hex
         future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         self._permissions[request_id] = future
@@ -211,14 +133,59 @@ class Coordinator:
             {
                 "type": "permission",
                 "id": request_id,
-                "title": tool_call.title or "The agent asks for permission.",
+                "title": title,
                 "options": [
                     {"id": option.option_id, "name": option.name, "kind": option.kind}
                     for option in options
                 ],
             }
         )
-        option_id = await future
-        if option_id is None:
-            return RequestPermissionResponse(outcome=DeniedOutcome())
-        return RequestPermissionResponse(outcome=AllowedOutcome(option_id=option_id))
+        return await future
+
+    # Tools for the coordinator (see oca_mcp.server.AgentRunner)
+
+    def list_agents(self) -> list[dict[str, str]]:
+        return [
+            {"name": agent.name, "agent": agent.runtime} for agent in load_agents(self.cwd).values()
+        ]
+
+    async def run_agent(self, name: str, task: str) -> str:
+        """Start the agent, give it the task, and return its answer."""
+        definition = load_agents(self.cwd).get(name)
+        if definition is None:
+            return f'There is no agent "{name}". Make app/agents/{name}.md first.'
+        command = self.runtimes.get(definition.runtime)
+        if command is None:
+            known = ", ".join(sorted(self.runtimes))
+            return f'Unknown agent "{definition.runtime}" in {name}.md. Use one of: {known}.'
+
+        run_id = uuid.uuid4().hex
+        answer: list[str] = []
+
+        def on_event(event: Event) -> None:
+            # We keep the answer, and show the tool calls on the page with the agent's name.
+            match event["type"]:
+                case "text":
+                    answer.append(event["text"])
+                case "tool":
+                    title = event["title"] and f"{name}: {event['title']}"
+                    self._send({**event, "id": f"{run_id}-{event['id']}", "title": title})
+
+        async def ask(title: str, options: list[PermissionOption]) -> str | None:
+            return await self.ask_permission(f"{name}: {title}", options)
+
+        agent = AcpAgent(command, self.cwd, definition.prompt, [], on_event, ask)
+        self._send(
+            {"type": "tool", "id": run_id, "title": f"Agent {name}", "status": "in_progress"}
+        )
+        try:
+            async with agent.run():
+                stop_reason = await agent.prompt(task)
+        except Exception as error:
+            self._send({"type": "tool", "id": run_id, "title": None, "status": "failed"})
+            return f"The agent {name} failed: {error}"
+        self._send({"type": "tool", "id": run_id, "title": None, "status": "completed"})
+        text = "".join(answer).strip()
+        if stop_reason != "end_turn":
+            text += f"\n\n(The agent stopped: {stop_reason})"
+        return text
