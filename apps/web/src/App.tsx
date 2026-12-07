@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useChat, type ChatState, type ClientMessage, type Item } from './chat.ts'
+import {
+  useChat,
+  type ChatState,
+  type ClientMessage,
+  type ConfigOption,
+  type Item,
+} from './chat.ts'
 
 export default function App() {
   const { state, send } = useChat()
   return (
     <div className="app">
-      <Header state={state} />
+      <Header state={state} send={send} />
       <Messages items={state.items} busy={state.busy} send={send} />
       <Composer state={state} send={send} />
     </div>
   )
 }
 
-function Header({ state }: { state: ChatState }) {
+function Header({ state, send }: { state: ChatState; send: (message: ClientMessage) => void }) {
   const label = {
     connecting: 'Connecting...',
     open: state.agent ? `Coordinator: ${state.agent}` : 'Connected',
@@ -24,7 +30,33 @@ function Header({ state }: { state: ChatState }) {
     <header className="header">
       <h1>Open Crypto Agent</h1>
       <span className={`status status-${state.connection}`}>{label}</span>
+      <Settings options={state.config} send={send} />
     </header>
+  )
+}
+
+// The coordinator's settings that have choices, like the model and the effort.
+function Settings({ options, send }: { options: ConfigOption[]; send: (message: ClientMessage) => void }) {
+  const selects = options.filter((option) => option.type === 'select' && option.options.length > 0)
+  if (selects.length === 0) return null
+  return (
+    <div className="settings">
+      {selects.map((option) => (
+        <label key={option.id} title={option.name}>
+          <span>{option.name}</span>
+          <select
+            value={String(option.value)}
+            onChange={(event) => send({ type: 'config', id: option.id, value: event.target.value })}
+          >
+            {option.options.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </div>
   )
 }
 

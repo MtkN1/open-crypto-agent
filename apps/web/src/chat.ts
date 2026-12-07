@@ -12,11 +12,23 @@ export type ServerEvent =
   | { type: 'permission_closed'; id: string; optionId: string | null }
   | { type: 'done'; stopReason: string }
   | { type: 'error'; message: string }
+  | { type: 'config'; options: ConfigOption[] }
+
+// A setting of the coordinator's session, like the model.
+export type ConfigOption = {
+  id: string
+  name: string
+  category: string | null
+  type: 'select' | 'boolean'
+  value: string | boolean
+  options: { value: string; name: string }[]
+}
 
 // Messages that the page sends to oca-server.
 export type ClientMessage =
   | { type: 'prompt'; text: string }
   | { type: 'permission'; id: string; optionId: string }
+  | { type: 'config'; id: string; value: string | boolean }
   | { type: 'cancel' }
 
 export type PermissionOption = { id: string; name: string; kind: string }
@@ -43,11 +55,18 @@ export type ChatState = {
   agent: string
   busy: boolean
   items: Item[]
+  config: ConfigOption[]
 }
 
 type Action = { type: 'connection'; connection: Connection } | { type: 'event'; event: ServerEvent }
 
-const initialState: ChatState = { connection: 'connecting', agent: '', busy: false, items: [] }
+const initialState: ChatState = {
+  connection: 'connecting',
+  agent: '',
+  busy: false,
+  items: [],
+  config: [],
+}
 
 // Add text to the last item if it is the same kind. Otherwise start a new item.
 function appendText(items: Item[], kind: 'agent' | 'thought', text: string): Item[] {
@@ -125,6 +144,8 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
       const notice: Item = { kind: 'notice', level: 'info', text: `Stopped: ${event.stopReason}` }
       return { ...next, items: [...state.items, notice] }
     }
+    case 'config':
+      return { ...state, config: event.options }
     case 'error':
       return {
         ...state,

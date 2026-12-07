@@ -14,6 +14,7 @@ from acp.schema import (
     AgentThoughtChunk,
     AllowedOutcome,
     ClientCapabilities,
+    ConfigOptionUpdate,
     DeniedOutcome,
     HttpMcpServer,
     Implementation,
@@ -63,6 +64,8 @@ class AcpAgent:
         self._conn: ClientSideConnection | None = None
         self._session_id = ""
         self._role_in_first_prompt = False
+        # The session's settings, like the model. See _send_config().
+        self.config_options: list[Event] = []
 
     @asynccontextmanager
     async def run(self) -> AsyncGenerator[None]:
@@ -99,6 +102,7 @@ class AcpAgent:
                 ),
             )
             self._session_id = session.session_id
+            self._set_config_options(session.config_options)
             # If the agent cannot take a system prompt, we send the role with the first message.
             self._role_in_first_prompt = not can_take_role
             self._conn = conn
@@ -117,6 +121,31 @@ class AcpAgent:
             self._role_in_first_prompt = False
         result = await self._conn.prompt(session_id=self._session_id, prompt=blocks)
         return result.stop_reason
+
+    async def set_config(self, config_id: str, value: str | bool) -> None:
+        """Change a setting of the session, for example the model."""
+        if self._conn is None:
+            raise RuntimeError("The agent is not running.")
+        response = await self._conn.set_config_option(
+            config_id=config_id, session_id=self._session_id, value=value
+        )
+        self._set_config_options(response.config_options)
+
+    async def set_model(self, model: str) -> None:
+        """Choose the model by its value or its name. Raise ValueError if there is no such model."""
+        option = next((o for o in self.config_options if o["category"] == "model"), None)
+        if option is None:
+            raise ValueError("This agent cannot choose a model.")
+        for choice in option["options"]:
+            if model in (choice["value"], choice["name"]):
+                await self.set_config(option["id"], choice["value"])
+                return
+        known = ", ".join(choice["value"] for choice in option["options"])
+        raise ValueError(f'There is no model "{model}". Use one of: {known}.')
+
+    def _set_config_options(self, options: Any) -> None:
+        self.config_options = [_config_option(option) for option in options or []]
+        self.on_event({"type": "config", "options": self.config_options})
 
     async def cancel(self) -> None:
         if self._conn is not None:
@@ -139,6 +168,8 @@ class AcpAgent:
                         "status": update.status,
                     }
                 )
+            case ConfigOptionUpdate(config_options=options):
+                self._set_config_options(options)
             case _:
                 pass
 
@@ -157,3 +188,20 @@ class AcpAgent:
         if option_id is None:
             return RequestPermissionResponse(outcome=DeniedOutcome())
         return RequestPermissionResponse(outcome=AllowedOutcome(option_id=option_id))
+
+
+def _config_option(option: Any) -> Event:
+    """Make a setting simple for the web page. Groups of choices become one list."""
+    option = getattr(option, "root", option)
+    choices = []
+    for item in getattr(option, "options", None) or []:
+        for choice in getattr(item, "options", None) or [item]:
+            choices.append({"value": choice.value, "name": choice.name})
+    return {
+        "id": option.id,
+        "name": option.name,
+        "category": option.category,
+        "type": option.type,
+        "value": option.current_value,
+        "options": choices,
+    }

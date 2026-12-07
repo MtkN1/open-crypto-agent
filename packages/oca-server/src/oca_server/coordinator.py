@@ -45,6 +45,8 @@ class Coordinator:
         self._listeners: set[asyncio.Queue[Event]] = set()
         # All events so far. A new listener gets them first, so a reloaded page shows the chat.
         self._history: list[Event] = []
+        # The latest settings of the coordinator (model and so on). Not kept in the history.
+        self._config: Event | None = None
         self._permissions: dict[str, asyncio.Future[str | None]] = {}
         self._turn = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -70,6 +72,8 @@ class Coordinator:
 
     def subscribe(self) -> asyncio.Queue[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue()
+        if self._config:
+            queue.put_nowait(self._config)
         for event in self._history:
             queue.put_nowait(event)
         self._listeners.add(queue)
@@ -79,7 +83,10 @@ class Coordinator:
         self._listeners.discard(queue)
 
     def _send(self, event: Event) -> None:
-        self._history.append(event)
+        if event["type"] == "config":
+            self._config = event
+        else:
+            self._history.append(event)
         for queue in self._listeners:
             queue.put_nowait(event)
 
@@ -115,6 +122,13 @@ class Coordinator:
             future.set_result(option_id)
             self._send({"type": "permission_closed", "id": request_id, "optionId": option_id})
 
+    async def set_config(self, config_id: str, value: str | bool) -> None:
+        """Change a setting of the coordinator, for example the model."""
+        try:
+            await self._agent.set_config(config_id, value)
+        except Exception as error:
+            self._send({"type": "error", "message": f"Could not change the setting: {error}"})
+
     async def cancel(self) -> None:
         """Stop the current turn."""
         for request_id in list(self._permissions):
@@ -146,7 +160,8 @@ class Coordinator:
 
     def list_agents(self) -> list[dict[str, str]]:
         return [
-            {"name": agent.name, "agent": agent.runtime} for agent in load_agents(self.cwd).values()
+            {"name": agent.name, "agent": agent.runtime, "model": agent.model or "default"}
+            for agent in load_agents(self.cwd).values()
         ]
 
     async def run_agent(self, name: str, task: str) -> str:
@@ -180,6 +195,8 @@ class Coordinator:
         )
         try:
             async with agent.run():
+                if definition.model:
+                    await agent.set_model(definition.model)
                 stop_reason = await agent.prompt(task)
         except Exception as error:
             self._send({"type": "tool", "id": run_id, "title": None, "status": "failed"})

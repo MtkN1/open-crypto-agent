@@ -6,10 +6,12 @@ At the top, the file can say which ACP agent runs it:
 
     ---
     agent: codex
+    model: gpt-5.5
     ---
     You look for trading ideas in ...
 
-Without this, the agent runs on "claude".
+Without "agent", the agent runs on "claude". Without "model", it uses the
+default model of that agent.
 """
 
 from dataclasses import dataclass
@@ -24,20 +26,26 @@ class AgentDefinition:
     name: str
     runtime: str
     prompt: str
+    model: str | None = None
 
 
 def parse(name: str, text: str) -> AgentDefinition:
     """Read one agent file."""
-    runtime = DEFAULT_RUNTIME
+    header: dict[str, str] = {}
     lines = text.splitlines()
     if lines and lines[0].strip() == "---" and "---" in (line.strip() for line in lines[1:]):
         end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
         for line in lines[1:end]:
             key, _, value = line.partition(":")
-            if key.strip() == "agent" and value.strip():
-                runtime = value.strip()
+            if value.strip():
+                header[key.strip()] = value.strip()
         lines = lines[end + 1 :]
-    return AgentDefinition(name=name, runtime=runtime, prompt="\n".join(lines).strip())
+    return AgentDefinition(
+        name=name,
+        runtime=header.get("agent", DEFAULT_RUNTIME),
+        prompt="\n".join(lines).strip(),
+        model=header.get("model"),
+    )
 
 
 def load_agents(workspace: Path) -> dict[str, AgentDefinition]:

@@ -39,11 +39,13 @@ Do not change files the user already has without asking.
 
 You can make agents and give them work. Each agent is one Markdown file in
 `app/agents/<name>.md`. The text of the file is the agent's role. At the top, the file
-can say which ACP agent runs it (`claude` or `codex`). Without it, it runs on `claude`:
+can say which ACP agent runs it (`claude` or `codex`) and which model it uses.
+Without them, it runs on `claude` with the default model:
 
 ```markdown
 ---
 agent: codex
+model: gpt-5.5
 ---
 You look for trading ideas in ...
 ```

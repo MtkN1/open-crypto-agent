@@ -63,6 +63,8 @@ def create_app(
                         coordinator.start_prompt(str(message["text"]))
                     case "permission":
                         coordinator.answer_permission(str(message["id"]), message.get("optionId"))
+                    case "config":
+                        await coordinator.set_config(str(message["id"]), message["value"])
                     case "cancel":
                         await coordinator.cancel()
         except WebSocketDisconnect:

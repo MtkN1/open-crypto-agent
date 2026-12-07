@@ -42,7 +42,8 @@ def test_one_round_of_chat(tmp_path: Path) -> None:
         assert ws.receive_json() == {"type": "ready", "agent": "Echo"}
         ws.send_json({"type": "prompt", "text": "hello"})
         events = receive_until(ws, "done")
-    assert events[0] == {"type": "user", "text": "hello"}
+    assert events[0]["type"] == "config"
+    assert events[1] == {"type": "user", "text": "hello"}
     assert agent_text(events) == "echo: hello"
 
 
@@ -109,5 +110,18 @@ def test_new_page_gets_the_chat_so_far(tmp_path: Path) -> None:
         with client.websocket_connect("/ws") as ws:
             assert ws.receive_json()["type"] == "ready"
             events = receive_until(ws, "done")
-    assert events[0] == {"type": "user", "text": "hello"}
+    assert events[0]["type"] == "config"
+    assert events[1] == {"type": "user", "text": "hello"}
     assert agent_text(events) == "echo: hello"
+
+
+def test_choose_the_model(tmp_path: Path) -> None:
+    with make_client(tmp_path) as client, client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        config = receive_until(ws, "config")[-1]
+        assert config["options"][0]["value"] == "small"
+        assert [c["value"] for c in config["options"][0]["options"]] == ["small", "big"]
+        ws.send_json({"type": "config", "id": "model", "value": "big"})
+        assert receive_until(ws, "config")[-1]["options"][0]["value"] == "big"
+        ws.send_json({"type": "prompt", "text": "model"})
+        assert agent_text(receive_until(ws, "done")) == "big"

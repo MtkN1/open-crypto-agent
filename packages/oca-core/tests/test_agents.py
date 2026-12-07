@@ -4,14 +4,16 @@ from oca_core.agents import load_agents, parse
 
 
 def test_parse_with_header() -> None:
-    agent = parse("scout", "---\nagent: codex\n---\nLook for ideas.\n")
+    agent = parse("scout", "---\nagent: codex\nmodel: gpt-5.5\n---\nLook for ideas.\n")
     assert agent.runtime == "codex"
+    assert agent.model == "gpt-5.5"
     assert agent.prompt == "Look for ideas."
 
 
 def test_parse_without_header() -> None:
     agent = parse("scout", "Look for ideas.")
     assert agent.runtime == "claude"
+    assert agent.model is None
     assert agent.prompt == "Look for ideas."
 
 

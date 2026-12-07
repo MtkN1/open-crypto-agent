@@ -13,7 +13,10 @@ from acp.schema import (
     PermissionOption,
     PromptResponse,
     SessionCapabilities,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
     SessionSystemPromptCapabilities,
+    SetSessionConfigOptionResponse,
     TextContentBlock,
     ToolCallUpdate,
 )
@@ -21,6 +24,7 @@ from acp.schema import (
 
 class EchoAgent:
     def __init__(self) -> None:
+        self.model = "small"
         self.system_prompt = ""
         self.mcp_url = ""
 
@@ -45,7 +49,20 @@ class EchoAgent:
             self.mcp_url = mcp_servers[0].url
         if system_prompt:
             self.system_prompt = system_prompt.content[0].text
-        return NewSessionResponse(session_id="s1")
+        return NewSessionResponse(session_id="s1", config_options=self.config_options())
+
+    def config_options(self) -> list[Any]:
+        choices = [SessionConfigSelectOption(value=v, name=v.title()) for v in ("small", "big")]
+        model = SessionConfigOptionSelect(
+            id="model", name="Model", category="model", current_value=self.model, options=choices
+        )
+        return [model]
+
+    async def set_config_option(
+        self, config_id: str, session_id: str, value: Any, **kwargs: Any
+    ) -> SetSessionConfigOptionResponse:
+        self.model = value
+        return SetSessionConfigOptionResponse(config_options=self.config_options())
 
     async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
         text = " ".join(block.text for block in prompt)
@@ -65,6 +82,8 @@ class EchoAgent:
             reply = "sent"
         elif text == "mcp":
             reply = self.mcp_url
+        elif text == "model":
+            reply = self.model
         elif text == "role":
             reply = self.system_prompt
         else:

@@ -22,7 +22,9 @@ def test_list_agents(tmp_path: Path) -> None:
     write_agent(tmp_path, "scout", "---\nagent: codex\n---\nLook for ideas.")
     with make_client(tmp_path) as client:
         coordinator = coordinator_of(client)
-        assert coordinator.list_agents() == [{"name": "scout", "agent": "codex"}]
+        assert coordinator.list_agents() == [
+            {"name": "scout", "agent": "codex", "model": "default"}
+        ]
 
 
 def test_run_agent(tmp_path: Path) -> None:
@@ -55,3 +57,14 @@ def test_agent_asks_permission_on_the_page(tmp_path: Path) -> None:
         assert request["title"] == "scout: Run a command"
         ws.send_json({"type": "permission", "id": request["id"], "optionId": "yes"})
         assert result.result(timeout=10) == "you chose yes"
+
+
+def test_run_agent_with_a_model(tmp_path: Path) -> None:
+    write_agent(tmp_path, "scout", "---\nmodel: Big\n---\nLook for ideas.")
+    write_agent(tmp_path, "other", "---\nmodel: huge\n---\nLook for ideas.")
+    with make_client(tmp_path) as client:
+        coordinator = coordinator_of(client)
+        assert client.portal is not None
+        assert client.portal.call(coordinator.run_agent, "scout", "model") == "big"
+        answer = client.portal.call(coordinator.run_agent, "other", "model")
+        assert 'There is no model "huge"' in answer
