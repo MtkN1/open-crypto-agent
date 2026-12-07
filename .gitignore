@@ -11,3 +11,9 @@ dist/
 # Tool caches
 .pytest_cache/
 .ruff_cache/
+
+# Node
+node_modules/
+
+# Web page built by Vite
+packages/oca-server/src/oca_server/web/
