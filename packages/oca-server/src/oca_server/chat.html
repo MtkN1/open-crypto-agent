@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Crypto Agent</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f6f6f4; color: #1f1f1f;
+         display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 12px 20px; border-bottom: 1px solid #ddd; background: #fff; }
+  header small { color: #777; margin-left: 8px; }
+  #log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 760px; padding: 10px 14px; border-radius: 10px; white-space: pre-wrap; line-height: 1.5; }
+  .user { align-self: flex-end; background: #dfe9f7; }
+  .agent { align-self: flex-start; background: #fff; border: 1px solid #e3e3e3; }
+  .note { align-self: flex-start; color: #777; font-size: 13px; }
+  .error { align-self: flex-start; color: #b3261e; font-size: 13px; }
+  .permission { align-self: flex-start; background: #fff7e0; border: 1px solid #ecd28b; }
+  .permission button { margin: 8px 8px 0 0; }
+  form { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid #ddd; background: #fff; }
+  textarea { flex: 1; resize: none; height: 60px; padding: 8px; font: inherit; }
+  button { font: inherit; padding: 6px 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header><strong>Open Crypto Agent</strong><small id="status">connecting...</small></header>
+<div id="log"></div>
+<form id="form">
+  <textarea id="input" placeholder="Talk to the coordinator (Enter to send, Shift+Enter for a new line)"></textarea>
+  <button type="submit">Send</button>
+  <button type="button" id="stop">Stop</button>
+</form>
+<script>
+const log = document.getElementById("log");
+const input = document.getElementById("input");
+const statusText = document.getElementById("status");
+const tools = new Map();
+let agentMessage = null;
+
+function add(className, text) {
+  const div = document.createElement("div");
+  div.className = "msg " + className;
+  div.textContent = text;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+const socket = new WebSocket(`ws://${location.host}/ws`);
+const send = (message) => socket.send(JSON.stringify(message));
+
+socket.onclose = () => { statusText.textContent = "disconnected"; };
+socket.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  switch (message.type) {
+    case "ready":
+      statusText.textContent = "coordinator: " + (message.agent || "ACP agent");
+      break;
+    case "auth":
+      if (message.state === "unauthenticated") add("error", "The agent is not logged in. Please log in to it first.");
+      break;
+    case "user":
+      agentMessage = null;
+      add("user", message.text);
+      break;
+    case "text":
+      if (!agentMessage) agentMessage = add("agent", "");
+      agentMessage.textContent += message.text;
+      log.scrollTop = log.scrollHeight;
+      break;
+    case "tool": {
+      agentMessage = null;
+      const old = tools.get(message.id);
+      const title = message.title || (old && old.dataset.title) || "tool";
+      const line = old || add("note", "");
+      line.dataset.title = title;
+      line.textContent = `[${message.status || "pending"}] ${title}`;
+      tools.set(message.id, line);
+      break;
+    }
+    case "permission": {
+      agentMessage = null;
+      const box = add("permission", message.title);
+      box.id = "permission-" + message.id;
+      box.appendChild(document.createElement("br"));
+      for (const option of message.options) {
+        const button = document.createElement("button");
+        button.textContent = option.name;
+        button.onclick = () => send({ type: "permission", id: message.id, optionId: option.id });
+        box.appendChild(button);
+      }
+      break;
+    }
+    case "permission_closed": {
+      const box = document.getElementById("permission-" + message.id);
+      if (box) box.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+      break;
+    }
+    case "done":
+      agentMessage = null;
+      if (message.stopReason !== "end_turn") add("note", "stopped: " + message.stopReason);
+      break;
+    case "error":
+      add("error", message.message);
+      break;
+  }
+};
+
+document.getElementById("form").onsubmit = (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  send({ type: "prompt", text });
+  input.value = "";
+};
+input.onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    document.getElementById("form").requestSubmit();
+  }
+};
+document.getElementById("stop").onclick = () => send({ type: "cancel" });
+</script>
+</body>
+</html>
