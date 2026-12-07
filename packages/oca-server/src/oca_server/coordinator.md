@@ -34,3 +34,22 @@ yet, help the user set it up:
 5. Show the user what you made, and ask before you commit.
 
 Do not change files the user already has without asking.
+
+## Agents
+
+You can make agents and give them work. Each agent is one Markdown file in
+`app/agents/<name>.md`. The text of the file is the agent's role. At the top, the file
+can say which ACP agent runs it (`claude` or `codex`). Without it, it runs on `claude`:
+
+```markdown
+---
+agent: codex
+---
+You look for trading ideas in ...
+```
+
+- To make an agent, talk with the user about what it should do, then write the file.
+  Keep the role short and clear. Ask before you add or change an agent.
+- `list_agents` shows the agents. `run_agent` starts an agent with a task and waits
+  for its answer. Each run starts fresh, so put everything the agent needs in the task.
+- Tell the user what the agent answered.

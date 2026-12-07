@@ -9,7 +9,9 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from oca_mcp.server import create_server
 
+from oca_server.acp_agent import RUNTIMES
 from oca_server.coordinator import Coordinator
 
 # The web page (apps/web) is built into this folder by "pnpm build".
@@ -22,15 +24,25 @@ Run <code>pnpm install</code> and <code>pnpm build</code>, then reload this page
 """
 
 
-def create_app(agent_command: list[str], cwd: Path) -> FastAPI:
-    coordinator = Coordinator(agent_command, cwd)
+def create_app(
+    agent_command: list[str],
+    cwd: Path,
+    runtimes: dict[str, list[str]] | None = None,
+    mcp_url: str | None = None,
+) -> FastAPI:
+    """Make the app. mcp_url is where the agents find the /mcp tools of this server."""
+    coordinator = Coordinator(agent_command, cwd, runtimes or RUNTIMES, mcp_url)
+    # The tools for the coordinator, served at /mcp/ with streamable HTTP.
+    mcp_app = create_server(coordinator.cwd, coordinator).http_app(path="/")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        async with coordinator.run():
+        async with mcp_app.lifespan(mcp_app), coordinator.run():
             yield
 
     app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
+    app.state.coordinator = coordinator
+    app.mount("/mcp", mcp_app)
 
     @app.websocket("/ws")
     async def chat(websocket: WebSocket) -> None:

@@ -9,8 +9,12 @@ from starlette.testclient import WebSocketTestSession
 ECHO_AGENT = Path(__file__).parent / "echo_agent.py"
 
 
+ECHO = [sys.executable, str(ECHO_AGENT)]
+MCP_URL = "http://127.0.0.1:8000/mcp/"
+
+
 def make_client(tmp_path: Path) -> TestClient:
-    return TestClient(create_app([sys.executable, str(ECHO_AGENT)], tmp_path))
+    return TestClient(create_app(ECHO, tmp_path, runtimes={"claude": ECHO}, mcp_url=MCP_URL))
 
 
 def receive_until(ws: WebSocketTestSession, event_type: str) -> list[dict[str, Any]]:
@@ -70,12 +74,30 @@ def test_auth_status(tmp_path: Path) -> None:
     assert {"type": "auth", "state": "unauthenticated"} in events
 
 
-def test_mcp_server_knows_the_workspace(tmp_path: Path) -> None:
+def test_coordinator_gets_the_mcp_server(tmp_path: Path) -> None:
     with make_client(tmp_path) as client, client.websocket_connect("/ws") as ws:
         ws.receive_json()
         ws.send_json({"type": "prompt", "text": "mcp"})
         events = receive_until(ws, "done")
-    assert agent_text(events) == f"OCA_WORKSPACE={tmp_path.resolve()}"
+    assert agent_text(events) == MCP_URL
+
+
+def test_mcp_endpoint(tmp_path: Path) -> None:
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    }
+    headers = {"Accept": "application/json, text/event-stream"}
+    with make_client(tmp_path) as client:
+        response = client.post("/mcp/", json=request, headers=headers)
+    assert response.status_code == 200
+    assert "open-crypto-agent" in response.text
 
 
 def test_new_page_gets_the_chat_so_far(tmp_path: Path) -> None:
