@@ -53,6 +53,8 @@ class Coordinator:
         self._session_id = ""
         self._role_in_first_prompt = False
         self._listeners: set[asyncio.Queue[Event]] = set()
+        # All events so far. A new listener gets them first, so a reloaded page shows the chat.
+        self._history: list[Event] = []
         self._permissions: dict[str, asyncio.Future[str | None]] = {}
         self._turn = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -113,6 +115,8 @@ class Coordinator:
 
     def subscribe(self) -> asyncio.Queue[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue()
+        for event in self._history:
+            queue.put_nowait(event)
         self._listeners.add(queue)
         return queue
 
@@ -120,6 +124,7 @@ class Coordinator:
         self._listeners.discard(queue)
 
     def _send(self, event: Event) -> None:
+        self._history.append(event)
         for queue in self._listeners:
             queue.put_nowait(event)
 
@@ -148,6 +153,7 @@ class Coordinator:
                 result = await self._conn.prompt(session_id=self._session_id, prompt=blocks)
             except Exception as error:
                 self._send({"type": "error", "message": str(error)})
+                self._send({"type": "done", "stopReason": "error"})
                 return
             self._send({"type": "done", "stopReason": result.stop_reason})
 
@@ -156,7 +162,7 @@ class Coordinator:
         future = self._permissions.pop(request_id, None)
         if future and not future.done():
             future.set_result(option_id)
-            self._send({"type": "permission_closed", "id": request_id})
+            self._send({"type": "permission_closed", "id": request_id, "optionId": option_id})
 
     async def cancel(self) -> None:
         """Stop the current turn."""

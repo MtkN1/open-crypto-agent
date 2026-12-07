@@ -8,8 +8,18 @@ from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from oca_server.coordinator import Coordinator
+
+# The web page (apps/web) is built into this folder by "pnpm build".
+WEB_DIR = Path(str(files("oca_server").joinpath("web")))
+
+NO_WEB_PAGE = """<!doctype html>
+<title>Open Crypto Agent</title>
+<p>Open Crypto Agent is running, but the web page is not built yet.
+Run <code>pnpm install</code> and <code>pnpm build</code>, then reload this page.</p>
+"""
 
 
 def create_app(agent_command: list[str], cwd: Path) -> FastAPI:
@@ -21,10 +31,6 @@ def create_app(agent_command: list[str], cwd: Path) -> FastAPI:
             yield
 
     app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
-
-    @app.get("/", response_class=HTMLResponse)
-    async def index() -> str:
-        return files("oca_server").joinpath("chat.html").read_text()
 
     @app.websocket("/ws")
     async def chat(websocket: WebSocket) -> None:
@@ -52,5 +58,13 @@ def create_app(agent_command: list[str], cwd: Path) -> FastAPI:
         finally:
             sender.cancel()
             coordinator.unsubscribe(events)
+
+    if (WEB_DIR / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    else:
+
+        @app.get("/", response_class=HTMLResponse)
+        async def index() -> str:
+            return NO_WEB_PAGE
 
     return app

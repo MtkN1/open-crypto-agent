@@ -76,3 +76,16 @@ def test_mcp_server_knows_the_workspace(tmp_path: Path) -> None:
         ws.send_json({"type": "prompt", "text": "mcp"})
         events = receive_until(ws, "done")
     assert agent_text(events) == f"OCA_WORKSPACE={tmp_path.resolve()}"
+
+
+def test_new_page_gets_the_chat_so_far(tmp_path: Path) -> None:
+    with make_client(tmp_path) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "prompt", "text": "hello"})
+            receive_until(ws, "done")
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            events = receive_until(ws, "done")
+    assert events[0] == {"type": "user", "text": "hello"}
+    assert agent_text(events) == "echo: hello"
