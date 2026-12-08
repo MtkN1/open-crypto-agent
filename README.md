@@ -3,22 +3,19 @@ Crypto agent system — trading ideas in, live strategies out.
 
 ## Layout
 
-This repository is a monorepo for apps.
-
 ```
 pyproject.toml    The only Python project (uv, package `open_crypto_agent`)
 uv.lock
-apps/
-  api/
-    src/open_crypto_agent/    Python backend code
-    tests/
+server/           Python backend
+  src/open_crypto_agent/
+  tests/
 ```
 
-A web app will live in `apps/web/` later.
-The root `pyproject.toml` points to `apps/api/src`, so you run all uv
+A web client will live in `client/` later.
+The root `pyproject.toml` points to `server/src`, so you run all uv
 commands from the repository root.
 
-## Develop the API
+## Develop the server
 
 You need [uv](https://docs.astral.sh/uv/).
 
@@ -29,4 +26,3 @@ uv run ruff format
 uv run ty check
 uv run pytest
 ```
-

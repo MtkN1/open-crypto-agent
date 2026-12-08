@@ -1,15 +1,15 @@
-name: api
+name: server
 
 on:
   push:
     branches: [main]
   pull_request:
     paths:
-      - "apps/api/**"
+      - "server/**"
       - "pyproject.toml"
       - "uv.lock"
       - ".python-version"
-      - ".github/workflows/api.yml"
+      - ".github/workflows/server.yml"
 
 permissions:
   contents: read
