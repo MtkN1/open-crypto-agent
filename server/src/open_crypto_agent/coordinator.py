@@ -5,7 +5,7 @@ import tarfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-import httpx
+import httpx2
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -219,14 +219,14 @@ class Coordinator:
         base_url: str,
         agent_dir: Path,
         workspace: str,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = client
         self._agent_dir = agent_dir
         self._workspace = workspace
         # omnigent-client has no calls for agents, hosts, and model options,
         # so this client calls those Omnigent routes directly.
-        self._http = httpx.AsyncClient(
+        self._http = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"), transport=transport
         )
         self._session_id: str | None = None
@@ -236,7 +236,7 @@ class Coordinator:
 
     async def _get_json(self, path: str) -> Any:  # noqa: ANN401 - JSON.
         response = await self._http.get(path)
-        if response.status_code >= httpx.codes.BAD_REQUEST:
+        if response.status_code >= httpx2.codes.BAD_REQUEST:
             msg = f"Omnigent {path} failed: {response.status_code} {response.text}"
             raise CoordinatorError(msg)
         return response.json()
@@ -274,7 +274,7 @@ class Coordinator:
         host_id = (await self._host())["host_id"]
         path = f"/v1/hosts/{host_id}/harnesses/{harness}/model-options"
         response = await self._http.get(path)
-        if response.status_code >= httpx.codes.BAD_REQUEST:
+        if response.status_code >= httpx2.codes.BAD_REQUEST:
             # Some harnesses cannot list models. The client then lets the
             # person keep the harness default.
             return []
@@ -348,7 +348,7 @@ class Coordinator:
             "/v1/agents",
             files={"bundle": ("bundle.tar.gz", bundle, "application/gzip")},
         )
-        if response.status_code >= httpx.codes.BAD_REQUEST:
+        if response.status_code >= httpx2.codes.BAD_REQUEST:
             status = response.status_code
             msg = f"could not install the coordinator agent: {status} {response.text}"
             raise CoordinatorError(msg)

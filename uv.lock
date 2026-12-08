@@ -1267,8 +1267,10 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
+    { name = "httpx2" },
     { name = "omnigent" },
     { name = "omnigent-client" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -1281,8 +1283,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.165.2" },
+    { name = "httpx2", specifier = ">=2.18.1" },
     { name = "omnigent", specifier = "==0.24.0" },
     { name = "omnigent-client", specifier = "==0.24.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
 ]
 
 [package.metadata.requires-dev]

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from omnigent_client import OmnigentClient
 from open_crypto_agent.coordinator import (
@@ -194,8 +195,10 @@ class FakeOmnigent:
         self.posted: list[dict[str, Any]] = []
         self.model: str | None = None
 
-    def handle(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911 - one branch per route.
-        route = (request.method, request.url.path)
+    def route(  # noqa: PLR0911 - one branch per route.
+        self, method: str, path: str, content: bytes
+    ) -> tuple[int, Any]:
+        route = (method, path)
         if route == ("GET", "/v1/agents"):
             agents = [
                 {
@@ -207,10 +210,10 @@ class FakeOmnigent:
                 {"name": "polly", "harness": "claude-sdk", "builtin": True},
                 {"name": "mine", "harness": "codex", "builtin": False},
             ]
-            return httpx.Response(200, json={"data": agents, "has_more": False})
+            return 200, ({"data": agents, "has_more": False})
         if route == ("POST", "/v1/agents"):
-            self.installed.append(read_bundle(_bundle_from(request)))
-            return httpx.Response(200, json={"id": AGENT_ID, "name": "coordinator"})
+            self.installed.append(read_bundle(_bundle_from(content)))
+            return 200, ({"id": AGENT_ID, "name": "coordinator"})
         if route == ("GET", "/v1/hosts"):
             host = {
                 "host_id": "h1",
@@ -220,7 +223,7 @@ class FakeOmnigent:
                     "claude-sdk": "needs-auth",
                 },
             }
-            return httpx.Response(200, json={"hosts": [host] if self.hosts else []})
+            return 200, ({"hosts": [host] if self.hosts else []})
         if route == ("GET", "/v1/hosts/h1/harnesses/claude-native/model-options"):
             rows = [
                 {
@@ -231,20 +234,17 @@ class FakeOmnigent:
                 },
                 {"id": "haiku", "model": "claude-haiku-5-5", "displayName": "Haiku"},
             ]
-            return httpx.Response(200, json={"models": rows})
+            return 200, ({"models": rows})
         if route == ("GET", "/v1/sessions"):
-            return httpx.Response(200, json={"data": self.sessions})
+            return 200, ({"data": self.sessions})
         if route == ("POST", "/v1/sessions"):
-            self.created.append(json.loads(request.content))
+            self.created.append(json.loads(content))
             self.sessions = [session_row("new", COORDINATOR_LABELS)]
-            return httpx.Response(200, json=self.sessions[0])
-        if (
-            route[1] in {"/v1/sessions/s1", "/v1/sessions/new"}
-            and request.method == "PATCH"
-        ):
-            self.patched.append(json.loads(request.content))
+            return 200, (self.sessions[0])
+        if route[1] in {"/v1/sessions/s1", "/v1/sessions/new"} and method == "PATCH":
+            self.patched.append(json.loads(content))
             self.model = self.patched[-1]["model_override"]
-            return httpx.Response(200, json=session_row("s1", COORDINATOR_LABELS))
+            return 200, (session_row("s1", COORDINATOR_LABELS))
         if route[1] in {"/v1/sessions/s1", "/v1/sessions/new"}:
             items = [
                 {
@@ -256,15 +256,22 @@ class FakeOmnigent:
             ]
             session_id = route[1].rsplit("/", 1)[1]
             row = session_row(session_id, COORDINATOR_LABELS, model_override=self.model)
-            return httpx.Response(200, json=row | {"items": items})
+            return 200, (row | {"items": items})
         if route == ("POST", "/v1/sessions/s1/events"):
-            self.posted.append(json.loads(request.content))
-            return httpx.Response(202, json={"queued": True, "item_id": "i9"})
-        return httpx.Response(404, json={"error": {"message": f"no route {route}"}})
+            self.posted.append(json.loads(content))
+            return 202, ({"queued": True, "item_id": "i9"})
+        return 404, ({"error": {"message": f"no route {route}"}})
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        status, body = self.route(request.method, request.url.path, request.content)
+        return httpx.Response(status, json=body)
+
+    def handle2(self, request: httpx2.Request) -> httpx2.Response:
+        status, body = self.route(request.method, request.url.path, request.read())
+        return httpx2.Response(status, json=body)
 
 
-def _bundle_from(request: httpx.Request) -> bytes:
-    body = request.content
+def _bundle_from(body: bytes) -> bytes:
     start = body.index(b"\r\n\r\n") + 4
     end = body.rindex(b"\r\n--")
     return body[start:end]
@@ -273,14 +280,15 @@ def _bundle_from(request: httpx.Request) -> bytes:
 def make_coordinator(
     fake: FakeOmnigent, agent_dir: Path
 ) -> tuple[Coordinator, OmnigentClient]:
-    transport = httpx.MockTransport(fake.handle)
-    client = OmnigentClient(base_url=BASE_URL, transport=transport)
+    client = OmnigentClient(
+        base_url=BASE_URL, transport=httpx.MockTransport(fake.handle)
+    )
     coordinator = Coordinator(
         client,
         base_url=BASE_URL,
         agent_dir=agent_dir,
         workspace="/w",
-        transport=transport,
+        transport=httpx2.MockTransport(fake.handle2),
     )
     return coordinator, client
 
