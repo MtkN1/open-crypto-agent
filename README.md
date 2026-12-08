@@ -26,3 +26,16 @@ uv run ruff format
 uv run ty check
 uv run pytest
 ```
+
+## Omnigent
+
+The app talks to an [Omnigent](https://github.com/omnigent-ai/omnigent)
+server through `omnigent-client`. Both `omnigent` and `omnigent-client`
+are pinned to the same version, because Omnigent is still alpha.
+
+The app does not start the Omnigent server. Start it on its own before you
+run the app. For a quick local check:
+
+```sh
+uv run omnigent server   # listens on http://127.0.0.1:6767
+```

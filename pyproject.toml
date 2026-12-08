@@ -3,7 +3,10 @@ name = "open-crypto-agent"
 version = "0.1.0"
 description = "Backend API for Open Crypto Agent."
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "omnigent==0.24.0",
+    "omnigent-client==0.24.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
