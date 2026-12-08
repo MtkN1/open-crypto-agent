@@ -39,3 +39,24 @@ run the app. For a quick local check:
 ```sh
 uv run omnigent server   # listens on http://127.0.0.1:6767
 ```
+
+## Run the app
+
+The app has one endpoint, `POST /agent`. It speaks the
+[AG-UI](https://docs.ag-ui.com/) protocol, so a chat UI such as
+assistant-ui can talk to it. It sends the newest user message to an
+Omnigent agent and streams the answer back as server-sent events.
+For now it only streams text.
+
+Set these environment variables:
+
+- `OCA_AGENT` (required): the name of the Omnigent agent to use.
+- `OCA_OMNIGENT_URL` (optional): the Omnigent server URL.
+  The default is `http://127.0.0.1:6767`.
+
+```sh
+OCA_AGENT=<agent-name> uv run fastapi dev server/src/open_crypto_agent/app.py
+```
+
+The app keeps one Omnigent session for each AG-UI thread in memory, so a
+restart forgets old conversations.
