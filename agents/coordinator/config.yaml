@@ -1,0 +1,7 @@
+spec_version: 1
+name: coordinator
+description: The Open Crypto Agent coordinator. You chat with it in one long conversation.
+
+# No `executor` block here. The app adds it when you create the coordinator,
+# with the harness you pick on the first screen. No model is set either: the
+# app sets the model you pick on the session, and you can change it later.
