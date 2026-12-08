@@ -7,12 +7,12 @@ Crypto agent system — trading ideas in, live strategies out.
 pyproject.toml    The only Python project (uv, package `open_crypto_agent`)
 uv.lock
 agents/coordinator/  The coordinator agent definition (Omnigent agent bundle)
+client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
   src/open_crypto_agent/
   tests/
 ```
 
-A web client will live in `client/` later.
 The root `pyproject.toml` points to `server/src`, so you run all uv
 commands from the repository root.
 
@@ -57,6 +57,14 @@ it in one long conversation.
 
    ```sh
    uv run fastapi dev server/src/open_crypto_agent/app.py
+   ```
+
+3. Start the web client and open http://localhost:5173:
+
+   ```sh
+   cd client
+   pnpm install
+   pnpm dev
    ```
 
 The app does not create anything when it starts. The web client:
@@ -111,6 +119,9 @@ The stream sends these events:
 - `message`: a saved message, in the same shape as above.
 - `status`: `{"status": "running", "error": null}`. The status is
   `running`, `idle`, `failed`, and so on.
+
+Lines that start with `:` are comments. The app sends one when the stream
+opens and then keepalive comments, so proxies do not hold or close it.
 
 The stream does not replay old events. On reconnect, read
 `/api/coordinator/messages` again.

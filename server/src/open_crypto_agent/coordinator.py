@@ -83,7 +83,12 @@ class StatusChanged:
     error: str | None = None
 
 
-type ChatEvent = TextDelta | MessageDone | StatusChanged
+@dataclass(frozen=True)
+class KeepAlive:
+    """Nothing happened, but the stream is still alive."""
+
+
+type ChatEvent = TextDelta | MessageDone | StatusChanged | KeepAlive
 
 
 class CoordinatorError(Exception):
@@ -206,6 +211,8 @@ def stream_event_to_chat_event(event: Any) -> ChatEvent | None:  # noqa: ANN401 
         return MessageDone(message=message) if message is not None else None
     if kind == "session.status":
         return StatusChanged(status=event.status, error=_error_text(event.error))
+    if kind in {"session.heartbeat", "heartbeat"}:
+        return KeepAlive()
     return None
 
 

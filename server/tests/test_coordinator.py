@@ -15,6 +15,7 @@ from open_crypto_agent.coordinator import (
     CoordinatorError,
     CoordinatorExistsError,
     Harness,
+    KeepAlive,
     MessageDone,
     Model,
     NoCoordinatorError,
@@ -162,7 +163,10 @@ def test_stream_events() -> None:
     assert stream_event_to_chat_event(idle) == StatusChanged(status="idle")
 
     beat = SimpleNamespace(type="session.heartbeat")
-    assert stream_event_to_chat_event(beat) is None
+    assert stream_event_to_chat_event(beat) == KeepAlive()
+
+    presence = SimpleNamespace(type="session.presence")
+    assert stream_event_to_chat_event(presence) is None
 
 
 def session_row(
