@@ -1,0 +1,10 @@
+spec_version: 1
+name: main
+description: The main Open Crypto Agent. You chat with it in one long conversation.
+
+# A plain chat agent on the Claude Agent SDK. No model is set, so it uses the
+# Claude provider you set up with `omnigent setup`.
+executor:
+  type: omnigent
+  config:
+    harness: claude-sdk
