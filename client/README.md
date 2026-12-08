@@ -1,0 +1,51 @@
+# client
+
+The web client for Open Crypto Agent. It talks to the FastAPI app in
+`server/` through `/api`.
+
+## Stack
+
+It follows the Omnigent web UI, but much smaller:
+
+- [Vite](https://vite.dev/) and [React](https://react.dev/) with TypeScript
+- [Tailwind CSS](https://tailwindcss.com/) v4
+- [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
+  Message Scroller, Message, Bubble, and Input Group
+- [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
+
+shadcn/ui copies component code into `src/components/ui/`. You own that code.
+Add more components with `pnpm dlx shadcn@latest add <name>`.
+
+## Develop
+
+You need Node.js 22 or newer and pnpm (see `packageManager` in
+`package.json`; `corepack enable` installs it).
+
+Start Omnigent and the FastAPI app first (see the root `README.md`). Then:
+
+```sh
+pnpm install
+pnpm dev        # http://localhost:5173
+```
+
+The Vite dev server sends `/api` to the FastAPI app on
+`http://127.0.0.1:8000`, so start the app on that port.
+
+Checks:
+
+```sh
+pnpm lint
+pnpm format:check   # pnpm format fixes it
+pnpm build          # type check and build into dist/
+```
+
+## Layout
+
+```
+src/
+  App.tsx                    Shows the setup screen or the chat screen
+  lib/api.ts                 Calls to the FastAPI app
+  components/setup-screen.tsx  Pick a harness and model, create the coordinator
+  components/chat-screen.tsx   Chat with the coordinator
+  components/ui/             shadcn/ui components
+```
