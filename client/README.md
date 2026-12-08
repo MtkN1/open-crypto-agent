@@ -13,10 +13,15 @@ It follows the Omnigent web UI, but much smaller:
   Message Scroller, Message, Bubble, and Input Group
 - [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
 
-shadcn/ui copies component code into `src/components/ui/`. You own that code.
+shadcn/ui copies component code into `client/src/components/ui/`. You own that code.
 Add more components with `pnpm dlx shadcn@latest add <name>`.
 
 ## Develop
+
+Run every `pnpm` command from the repository root, not from `client/`.
+`package.json` and the config files (`vite.config.ts`, `tsconfig*.json`,
+`eslint.config.js`, `components.json`) live in the root, like
+`pyproject.toml` for `server/`. Vite uses `client/` as its root.
 
 You need Node.js 22 or newer and pnpm (see `packageManager` in
 `package.json`; `corepack enable` installs it).
@@ -36,13 +41,13 @@ Checks:
 ```sh
 pnpm lint
 pnpm format:check   # pnpm format fixes it
-pnpm build          # type check and build into dist/
+pnpm build          # type check and build into client/dist/
 ```
 
 ## Layout
 
 ```
-src/
+client/src/
   App.tsx                    Shows the setup screen or the chat screen
   lib/api.ts                 Calls to the FastAPI app
   components/setup-screen.tsx  Pick a harness and model, create the coordinator

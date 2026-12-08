@@ -1,5 +1,5 @@
 {
-  "name": "client",
+  "name": "open-crypto-agent",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -10,9 +10,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "eslint .",
-    "format": "prettier --write \"**/*.{ts,tsx}\"",
-    "format:check": "prettier --check \"**/*.{ts,tsx}\"",
+    "lint": "eslint client vite.config.ts",
+    "format": "prettier --write \"client/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"client/**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
     "preview": "vite preview"
   },

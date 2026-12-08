@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist";
 
 /* Streamdown renders Markdown with Tailwind classes, so Tailwind must scan it. */
-@source "../node_modules/streamdown/dist/*.js";
+@source "../../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
 

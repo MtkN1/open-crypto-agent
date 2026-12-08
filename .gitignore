@@ -16,3 +16,7 @@ build/
 .env
 .env.*
 !.env.example
+
+# Node
+node_modules/
+*.local

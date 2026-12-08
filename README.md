@@ -6,6 +6,8 @@ Crypto agent system — trading ideas in, live strategies out.
 ```
 pyproject.toml    The only Python project (uv, package `open_crypto_agent`)
 uv.lock
+package.json      The only Node.js project (pnpm, code in `client/`)
+pnpm-lock.yaml
 agents/coordinator/  The coordinator agent definition (Omnigent agent bundle)
 client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
@@ -14,7 +16,9 @@ server/           Python backend
 ```
 
 The root `pyproject.toml` points to `server/src`, so you run all uv
-commands from the repository root.
+commands from the repository root. In the same way, the root `package.json`
+and `vite.config.ts` point to `client/`, so you run all pnpm commands from
+the repository root too.
 
 ## Develop the server
 
@@ -62,7 +66,6 @@ it in one long conversation.
 3. Start the web client and open http://localhost:5173:
 
    ```sh
-   cd client
    pnpm install
    pnpm dev
    ```
