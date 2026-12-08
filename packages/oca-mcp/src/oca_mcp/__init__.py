@@ -1,1 +1,0 @@
-"""Open Crypto Agent mcp."""
