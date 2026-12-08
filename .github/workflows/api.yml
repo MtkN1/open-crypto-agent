@@ -6,14 +6,13 @@ on:
   pull_request:
     paths:
       - "apps/api/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
       - ".github/workflows/api.yml"
 
 permissions:
   contents: read
-
-defaults:
-  run:
-    working-directory: apps/api
 
 jobs:
   check:
@@ -21,8 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          working-directory: apps/api
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
