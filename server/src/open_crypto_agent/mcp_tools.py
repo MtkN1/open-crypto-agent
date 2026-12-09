@@ -5,6 +5,8 @@ coordinator and research agents when it installs them (see
 :data:`MCP_ROLES`), so they can do what a person does with "New agent".
 """
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -23,7 +25,7 @@ if TYPE_CHECKING:
 
     from open_crypto_agent.agents import AgentInfo, ChatMessage, Harness
 
-__all__ = ["MCP_ROLES", "Limits", "build_mcp", "mcp_url"]
+__all__ = ["MCP_ROLES", "Limits", "build_mcp", "mcp_url", "tools_version"]
 
 SERVER_NAME = "open-crypto-agent"
 DEFAULT_MAX_WORKERS = 5
@@ -75,6 +77,17 @@ def mcp_url(port: int) -> str:
     when the app listens on ``0.0.0.0``.
     """
     return f"http://127.0.0.1:{port}/mcp/"
+
+
+async def tools_version(mcp: FastMCP) -> str:
+    """Return a short version of the tools of ``mcp``.
+
+    It is a hash of the names, descriptions, and inputs of the tools, so it
+    changes when a tool is added, removed, or changed.
+    """
+    tools = [tool.model_dump(mode="json") for tool in await mcp.list_tools()]
+    text = json.dumps(sorted(tools, key=lambda t: t["name"]), sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
 def _agent_row(agent: AgentInfo) -> dict[str, Any]:

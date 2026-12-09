@@ -9,9 +9,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from omnigent_client import OmnigentClient
+from omnigent_client import OmnigentClient, OmnigentError
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.agents import (
@@ -34,7 +35,13 @@ from open_crypto_agent.agents import (
 from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
 from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
-from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
+from open_crypto_agent.mcp_tools import (
+    DEFAULT_MAX_WORKERS,
+    Limits,
+    build_mcp,
+    mcp_url,
+    tools_version,
+)
 from open_crypto_agent.onboarding import (
     DEFAULT_LANGUAGE,
     clean_language,
@@ -108,14 +115,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     Without a test, this also opens the secrets and the bots, makes the
     workspace a Git repository, backs it up every
-    :data:`BACKUP_INTERVAL` seconds, and wakes agents on their schedule
-    (see ``scheduler.py``).
+    :data:`BACKUP_INTERVAL` seconds, wakes agents on their schedule
+    (see ``scheduler.py``), and installs the agents again, so the agents
+    that already run get the new tools and prompts of this version of the
+    app (see :meth:`Agents.update_installed`).
     """
     max_workers = getattr(app.state, "max_workers", DEFAULT_MAX_WORKERS)
     # A new MCP server each time the app starts: its session manager runs
     # only once.
     mcp = build_mcp(lambda: app.state.agents, Limits(max_workers=max_workers))
     app.state.mcp_app = mcp.streamable_http_app()
+    app.state.mcp_version = await tools_version(mcp)
     async with mcp.session_manager.run(), _agents(app):
         yield
 
@@ -151,16 +161,28 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
             agents_dir=AGENTS_DIR,
             workspace=str(workspace),
             mcp_url=mcp_url(port),
+            mcp_version=app.state.mcp_version,
         )
         app.state.agents = agents
+        updates = asyncio.create_task(_update_installed(agents))
         try:
             yield
         finally:
-            for task in (backups, scheduled_runs):
+            for task in (backups, scheduled_runs, updates):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
             await agents.aclose()
+
+
+async def _update_installed(agents: Agents) -> None:
+    try:
+        names = await agents.update_installed()
+    except (AgentError, OmnigentError, httpx2.HTTPError) as error:
+        log.warning("could not install the agents again: %s", error)
+        return
+    if names:
+        log.info("installed the agents again: %s", ", ".join(names))
 
 
 async def _back_up_often(app: FastAPI) -> None:
