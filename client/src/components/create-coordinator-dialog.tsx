@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
@@ -40,19 +41,42 @@ import { cn } from "@/lib/utils"
 
 const DEFAULT_MODEL = "__default__"
 
+/**
+ * A name like "Claude Code coordinator", with a number when the name is
+ * taken, like "Claude Code coordinator 2".
+ */
+export function defaultName(
+  harness: Harness | undefined,
+  takenNames: string[]
+): string {
+  if (!harness) return ""
+  const base = `${harnessInfo(harness.id, harness.label).label} coordinator`
+  const taken = new Set(takenNames)
+  if (!taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base} ${n}`)) n++
+  return `${base} ${n}`
+}
+
 export function CreateCoordinatorDialog({
   open,
   onOpenChange,
   onCreated,
+  takenNames,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (coordinator: Coordinator) => void
+  /** Names of the coordinators that exist, to pick a free default name. */
+  takenNames: string[]
 }) {
   const [harnesses, setHarnesses] = React.useState<Harness[] | null>(null)
   const [harness, setHarness] = React.useState<string>("")
   const [models, setModels] = React.useState<Model[]>([])
   const [model, setModel] = React.useState<string>(DEFAULT_MODEL)
+  // `null` until the person types a name. Until then, the name follows
+  // the harness.
+  const [typedName, setTypedName] = React.useState<string | null>(null)
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [showMore, setShowMore] = React.useState(false)
@@ -65,6 +89,7 @@ export function CreateCoordinatorDialog({
       .then((list) => {
         if (!active) return
         setError(null)
+        setTypedName(null)
         const sorted = sortHarnesses(list)
         setHarnesses(sorted)
         // Show the harnesses that are not ready only when none is ready.
@@ -94,13 +119,24 @@ export function CreateCoordinatorDialog({
     }
   }, [harness])
 
+  const name =
+    typedName ??
+    defaultName(
+      harnesses?.find((h) => h.id === harness),
+      takenNames
+    )
+
   async function create(event: React.FormEvent) {
     event.preventDefault()
     setCreating(true)
     setError(null)
     try {
       onCreated(
-        await createCoordinator(harness, model === DEFAULT_MODEL ? null : model)
+        await createCoordinator({
+          harness,
+          model: model === DEFAULT_MODEL ? null : model,
+          name: name.trim(),
+        })
       )
       onOpenChange(false)
     } catch (e) {
@@ -115,10 +151,10 @@ export function CreateCoordinatorDialog({
       <DialogContent>
         <form onSubmit={create} className="flex min-w-0 flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>Create the coordinator</DialogTitle>
+            <DialogTitle>New coordinator</DialogTitle>
             <DialogDescription>
               Pick the harness the coordinator runs on. You can change the model
-              later, but not the harness.
+              and the name later, but not the harness.
             </DialogDescription>
           </DialogHeader>
           <HarnessPicker
@@ -128,6 +164,15 @@ export function CreateCoordinatorDialog({
             showMore={showMore}
             onShowMoreChange={setShowMore}
           />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="name">Name</Label>
+            <Input
+              id="name"
+              value={name}
+              onChange={(event) => setTypedName(event.target.value)}
+              maxLength={100}
+            />
+          </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="model">Model</Label>
             <Select value={model} onValueChange={setModel} disabled={!harness}>
@@ -147,7 +192,10 @@ export function CreateCoordinatorDialog({
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
-            <Button type="submit" disabled={!harness || creating}>
+            <Button
+              type="submit"
+              disabled={!harness || !name.trim() || creating}
+            >
               {creating && <Spinner />}
               Create
             </Button>

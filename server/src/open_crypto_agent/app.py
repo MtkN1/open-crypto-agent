@@ -15,10 +15,9 @@ from pydantic import BaseModel, Field
 from open_crypto_agent.coordinator import (
     ChatEvent,
     ChatMessage,
-    Coordinator,
     CoordinatorError,
-    CoordinatorExistsError,
     CoordinatorInfo,
+    Coordinators,
     Harness,
     KeepAlive,
     MessageDone,
@@ -37,22 +36,29 @@ DEFAULT_AGENT_DIR = REPO_ROOT / "agents" / "coordinator"
 
 
 class CoordinatorService(Protocol):
-    """What the routes need from the coordinator."""
+    """What the routes need from the coordinators."""
 
     async def harnesses(self) -> list[Harness]: ...
     async def models(self, harness: str) -> list[Model]: ...
-    async def info(self) -> CoordinatorInfo | None: ...
-    async def create(self, harness: str, model: str | None) -> CoordinatorInfo: ...
-    async def set_model(self, model: str | None) -> CoordinatorInfo: ...
-    async def messages(self) -> list[ChatMessage]: ...
-    async def send(self, text: str) -> str: ...
-    def events(self) -> AsyncIterator[ChatEvent]: ...
+    async def list_all(self) -> list[CoordinatorInfo]: ...
+    async def get(self, coordinator_id: str) -> CoordinatorInfo: ...
+    async def create(
+        self, harness: str, model: str | None, name: str
+    ) -> CoordinatorInfo: ...
+    async def rename(self, coordinator_id: str, name: str) -> CoordinatorInfo: ...
+    async def set_model(
+        self, coordinator_id: str, model: str | None
+    ) -> CoordinatorInfo: ...
+    async def delete(self, coordinator_id: str) -> None: ...
+    async def messages(self, coordinator_id: str) -> list[ChatMessage]: ...
+    async def send(self, coordinator_id: str, text: str) -> str: ...
+    def events(self, coordinator_id: str) -> AsyncIterator[ChatEvent]: ...
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Connect to Omnigent, unless a test already set a coordinator."""
-    if getattr(app.state, "coordinator", None) is not None:
+    """Connect to Omnigent, unless a test already set the coordinators."""
+    if getattr(app.state, "coordinators", None) is not None:
         yield
         return
     url = os.environ.get("OCA_OMNIGENT_URL", DEFAULT_OMNIGENT_URL)
@@ -61,14 +67,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     )
     workspace = os.environ.get("OCA_WORKSPACE", str(REPO_ROOT))
     async with OmnigentClient(base_url=url) as client:
-        coordinator = Coordinator(
+        coordinators = Coordinators(
             client, base_url=url, agent_dir=agent_dir, workspace=workspace
         )
-        app.state.coordinator = coordinator
+        app.state.coordinators = coordinators
         try:
             yield
         finally:
-            await coordinator.aclose()
+            await coordinators.aclose()
 
 
 app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
@@ -77,12 +83,7 @@ app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
 @app.exception_handler(CoordinatorError)
 async def coordinator_error(_request: Request, error: CoordinatorError) -> JSONResponse:
     """Turn coordinator errors into HTTP errors with a readable message."""
-    if isinstance(error, NoCoordinatorError):
-        status = 404
-    elif isinstance(error, CoordinatorExistsError):
-        status = 409
-    else:
-        status = 400
+    status = 404 if isinstance(error, NoCoordinatorError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
@@ -99,19 +100,25 @@ class ModelOut(BaseModel):
 
 
 class CoordinatorOut(BaseModel):
-    session_id: str
+    id: str
+    name: str
     harness: str | None
     model: str | None
     status: str
+    created_at: int
 
 
 class CreateIn(BaseModel):
     harness: str = Field(min_length=1)
     model: str | None = None
+    name: str = Field(min_length=1, max_length=100)
 
 
 class UpdateIn(BaseModel):
-    model: str | None
+    """Send only what changes. ``"model": null`` means the harness default."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    model: str | None = None
 
 
 class MessageOut(BaseModel):
@@ -130,7 +137,7 @@ class SendOut(BaseModel):
 
 
 def _service(request: Request) -> CoordinatorService:
-    return request.app.state.coordinator
+    return request.app.state.coordinators
 
 
 @app.get("/api/harnesses")
@@ -145,38 +152,56 @@ async def list_models(harness: str, request: Request) -> list[ModelOut]:
     return [ModelOut(**asdict(m)) for m in await _service(request).models(harness)]
 
 
-@app.get("/api/coordinator")
-async def get_coordinator(request: Request) -> CoordinatorOut:
-    """Return the coordinator. 404 means it does not exist yet."""
-    info = await _service(request).info()
-    if info is None:
-        raise NoCoordinatorError
-    return CoordinatorOut(**asdict(info))
+@app.get("/api/coordinators")
+async def list_coordinators(request: Request) -> list[CoordinatorOut]:
+    """List the coordinators, newest first. ``model`` is always ``null`` here."""
+    return [CoordinatorOut(**asdict(c)) for c in await _service(request).list_all()]
 
 
-@app.post("/api/coordinator", status_code=201)
+@app.post("/api/coordinators", status_code=201)
 async def create_coordinator(body: CreateIn, request: Request) -> CoordinatorOut:
-    """Create the coordinator with a harness and, if given, a model."""
-    info = await _service(request).create(body.harness, body.model)
+    """Create a coordinator with a harness, a name, and, if given, a model."""
+    info = await _service(request).create(body.harness, body.model, body.name)
     return CoordinatorOut(**asdict(info))
 
 
-@app.patch("/api/coordinator")
-async def update_coordinator(body: UpdateIn, request: Request) -> CoordinatorOut:
-    """Change the model. ``null`` goes back to the harness default."""
-    return CoordinatorOut(**asdict(await _service(request).set_model(body.model)))
+@app.get("/api/coordinators/{coordinator_id}")
+async def get_coordinator(coordinator_id: str, request: Request) -> CoordinatorOut:
+    """Return one coordinator."""
+    return CoordinatorOut(**asdict(await _service(request).get(coordinator_id)))
 
 
-@app.get("/api/coordinator/messages")
-async def list_messages(request: Request) -> list[MessageOut]:
+@app.patch("/api/coordinators/{coordinator_id}")
+async def update_coordinator(
+    coordinator_id: str, body: UpdateIn, request: Request
+) -> CoordinatorOut:
+    """Rename a coordinator or change its model."""
+    service = _service(request)
+    info = await service.get(coordinator_id)
+    if body.name is not None:
+        info = await service.rename(coordinator_id, body.name)
+    if "model" in body.model_fields_set:
+        info = await service.set_model(coordinator_id, body.model)
+    return CoordinatorOut(**asdict(info))
+
+
+@app.delete("/api/coordinators/{coordinator_id}", status_code=204)
+async def delete_coordinator(coordinator_id: str, request: Request) -> None:
+    """Delete a coordinator and its chat for good."""
+    await _service(request).delete(coordinator_id)
+
+
+@app.get("/api/coordinators/{coordinator_id}/messages")
+async def list_messages(coordinator_id: str, request: Request) -> list[MessageOut]:
     """Return the chat history, oldest first."""
-    return [MessageOut(**asdict(m)) for m in await _service(request).messages()]
+    messages = await _service(request).messages(coordinator_id)
+    return [MessageOut(**asdict(m)) for m in messages]
 
 
-@app.post("/api/coordinator/messages", status_code=202)
-async def send_message(body: SendIn, request: Request) -> SendOut:
-    """Send a message to the coordinator. The answer comes on the stream."""
-    return SendOut(id=await _service(request).send(body.text))
+@app.post("/api/coordinators/{coordinator_id}/messages", status_code=202)
+async def send_message(coordinator_id: str, body: SendIn, request: Request) -> SendOut:
+    """Send a message. The answer comes on the stream."""
+    return SendOut(id=await _service(request).send(coordinator_id, body.text))
 
 
 def _sse(event: ChatEvent) -> str:
@@ -194,8 +219,8 @@ def _sse(event: ChatEvent) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-@app.get("/api/coordinator/stream")
-async def stream(request: Request) -> StreamingResponse:
+@app.get("/api/coordinators/{coordinator_id}/stream")
+async def stream(coordinator_id: str, request: Request) -> StreamingResponse:
     """Stream live chat events as server-sent events.
 
     Events: ``text_delta`` (a piece of the answer), ``message`` (a saved
@@ -203,14 +228,13 @@ async def stream(request: Request) -> StreamingResponse:
     ``:`` are comments that keep the stream alive.
     """
     service = _service(request)
-    if await service.info() is None:
-        raise NoCoordinatorError
+    await service.get(coordinator_id)
 
     async def body() -> AsyncIterator[str]:
         # Send something at once, so proxies (like the Vite dev server) pass
         # the response headers on and the browser sees the stream open.
         yield ": connected\n\n"
-        async for event in service.events():
+        async for event in service.events(coordinator_id):
             yield _sse(event)
 
     return StreamingResponse(body(), media_type="text/event-stream")

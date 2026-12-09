@@ -34,7 +34,7 @@ import {
   listMessages,
   listModels,
   sendMessage,
-  setModel,
+  updateCoordinator,
   type ChatMessage,
   type Coordinator,
   type Model,
@@ -69,13 +69,14 @@ export function ChatScreen({
   const [draft, setDraft] = React.useState("")
   const [status, setStatus] = React.useState(coordinator?.status ?? "")
   const [error, setError] = React.useState<string | null>(null)
-  const ready = coordinator !== null
+  const id = coordinator?.id ?? null
+  const ready = id !== null
 
   React.useEffect(() => {
-    if (!ready) return
-    return followStream({
+    if (id === null) return
+    return followStream(id, {
       onOpen: () => {
-        listMessages()
+        listMessages(id)
           .then(setMessages)
           .catch((e: Error) => setError(e.message))
       },
@@ -90,18 +91,24 @@ export function ChatScreen({
         setDraft("")
         // Some items, like a harness error, only reach the stream as a
         // status. Load the history again so they show up.
-        listMessages()
+        listMessages(id)
           .then(setMessages)
           .catch((e: Error) => setError(e.message))
       },
     })
-  }, [ready])
+  }, [id])
 
   async function send(text: string) {
     setError(null)
     try {
-      const id = await sendMessage(text)
-      const message: ChatMessage = { id, role: "user", text, created_at: null }
+      if (id === null) return
+      const itemId = await sendMessage(id, text)
+      const message: ChatMessage = {
+        id: itemId,
+        role: "user",
+        text,
+        created_at: null,
+      }
       setMessages((list) => upsert(list, message))
     } catch (e) {
       setError((e as Error).message)
@@ -171,14 +178,14 @@ export function ChatScreen({
 function NoCoordinator({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
-      <h2 className="text-lg font-medium">No coordinator yet</h2>
+      <h2 className="text-lg font-medium">No coordinators yet</h2>
       <p className="text-sm text-muted-foreground">
-        The coordinator is the main agent you chat with. Create it to start
-        chatting.
+        A coordinator is a main agent you chat with. Create one to start
+        chatting. You can have many, each on its own harness.
       </p>
       <Button onClick={onCreate}>
         <PlusIcon />
-        Create coordinator
+        New coordinator
       </Button>
     </div>
   )
@@ -197,7 +204,7 @@ function Header({
     return (
       <header className="flex h-12 items-center gap-3 border-b px-4">
         <h1 className="font-medium">Coordinator</h1>
-        <span className="text-sm text-muted-foreground">Not created yet</span>
+        <span className="text-sm text-muted-foreground">None yet</span>
       </header>
     )
   }
@@ -236,12 +243,16 @@ function CoordinatorHeader({
       : [{ id: current, name: current, default: false }, ...models]
 
   async function change(value: string) {
-    onChange(await setModel(value === DEFAULT_MODEL ? null : value))
+    onChange(
+      await updateCoordinator(coordinator.id, {
+        model: value === DEFAULT_MODEL ? null : value,
+      })
+    )
   }
 
   return (
     <header className="flex h-12 items-center gap-3 border-b px-4">
-      <h1 className="font-medium">Coordinator</h1>
+      <h1 className="truncate font-medium">{coordinator.name}</h1>
       {coordinator.harness && (
         <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
           <HarnessIcon id={coordinator.harness} className="size-4" />
@@ -358,7 +369,7 @@ function PromptInput({
           }}
           placeholder={
             disabled
-              ? "Create the coordinator to start chatting"
+              ? "Create a coordinator to start chatting"
               : "Message the coordinator..."
           }
           aria-label="Message"

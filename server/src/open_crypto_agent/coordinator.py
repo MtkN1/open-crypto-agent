@@ -1,4 +1,7 @@
-"""The coordinator: one Omnigent agent and one long chat session with it."""
+"""Coordinators: Omnigent chat sessions with the coordinator agent.
+
+You can have many. Each one runs on one harness and is one long chat.
+"""
 
 import io
 import tarfile
@@ -6,6 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
+from omnigent_client import OmnigentError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -16,6 +20,7 @@ if TYPE_CHECKING:
 AGENT_NAME = "coordinator"
 LABEL_KEY = "oca.role"
 LABEL_VALUE = "coordinator"
+HARNESS_LABEL_KEY = "oca.harness"
 
 type Role = Literal["user", "assistant", "error"]
 
@@ -45,12 +50,14 @@ class Model:
 
 @dataclass(frozen=True)
 class CoordinatorInfo:
-    """The coordinator session."""
+    """One coordinator. ``model`` is ``None`` for the harness default."""
 
-    session_id: str
+    id: str
+    name: str
     harness: str | None
     model: str | None
     status: str
+    created_at: int
 
 
 @dataclass(frozen=True)
@@ -98,23 +105,28 @@ class CoordinatorError(Exception):
 
 
 class NoCoordinatorError(CoordinatorError):
-    """The coordinator does not exist yet."""
+    """There is no coordinator with this id."""
 
-    def __init__(self) -> None:
-        super().__init__("the coordinator does not exist yet")
+    def __init__(self, coordinator_id: str) -> None:
+        super().__init__(f"no coordinator with id {coordinator_id!r}")
 
 
-class CoordinatorExistsError(CoordinatorError):
-    """The coordinator already exists."""
+def agent_name(harness: str) -> str:
+    """Return the Omnigent agent name for the coordinator on ``harness``.
 
-    def __init__(self) -> None:
-        super().__init__("the coordinator already exists")
+    Omnigent keeps one harness per agent, and a session follows the latest
+    version of its agent. So each harness needs its own agent. Otherwise,
+    installing the agent for a new harness would move old sessions to it.
+    """
+    return f"{AGENT_NAME}-{harness}"
 
 
 def bundle_agent(path: Path, harness: str) -> bytes:
-    """Pack an agent directory into a gzipped tarball, with ``harness`` set.
+    """Pack an agent directory into a gzipped tarball for ``harness``.
 
-    ``config.yaml`` must not have an ``executor`` block. This adds one.
+    ``config.yaml`` must be named ``coordinator`` and must not have an
+    ``executor`` block. This renames the agent with :func:`agent_name` and
+    adds an ``executor`` block with the harness.
     """
     config_path = path / "config.yaml"
     if not config_path.is_file():
@@ -124,6 +136,14 @@ def bundle_agent(path: Path, harness: str) -> bytes:
     if any(line.startswith("executor:") for line in config.splitlines()):
         msg = f"{config_path} must not set executor; the app sets the harness"
         raise CoordinatorError(msg)
+    lines = config.splitlines()
+    if f"name: {AGENT_NAME}" not in lines:
+        msg = f"{config_path} must have `name: {AGENT_NAME}`"
+        raise CoordinatorError(msg)
+    config = "\n".join(
+        f"name: {agent_name(harness)}" if line == f"name: {AGENT_NAME}" else line
+        for line in lines
+    )
     config = (
         config.rstrip("\n")
         + f"\n\nexecutor:\n  type: omnigent\n  config:\n    harness: {harness}\n"
@@ -218,8 +238,8 @@ def stream_event_to_chat_event(event: Any) -> ChatEvent | None:  # noqa: ANN401 
     return None
 
 
-class Coordinator:
-    """The coordinator agent and its one long session, on an Omnigent server."""
+class Coordinators:
+    """The coordinators of this app, on an Omnigent server."""
 
     def __init__(
         self,
@@ -233,12 +253,11 @@ class Coordinator:
         self._client = client
         self._agent_dir = agent_dir
         self._workspace = workspace
-        # omnigent-client has no calls for agents, hosts, and model options,
-        # so this client calls those Omnigent routes directly.
+        # omnigent-client has no calls for agents, hosts, model options, and
+        # session titles, so this client calls those Omnigent routes directly.
         self._http = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"), transport=transport
         )
-        self._session_id: str | None = None
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -314,39 +333,51 @@ class Coordinator:
             if isinstance(row, dict) and row.get("id")
         ]
 
-    async def _find_session_id(self) -> str | None:
-        if self._session_id is not None:
-            return self._session_id
-        sessions = await self._client.sessions.list(agent_name=AGENT_NAME, limit=100)
-        for item in sessions:
-            if item.labels.get(LABEL_KEY) == LABEL_VALUE and not item.archived:
-                self._session_id = item.id
-                return item.id
-        return None
+    async def list_all(self) -> list[CoordinatorInfo]:
+        """Return all coordinators, newest first.
 
-    async def _require_session_id(self) -> str:
-        session_id = await self._find_session_id()
-        if session_id is None:
-            raise NoCoordinatorError
-        return session_id
+        The list does not know the model. :meth:`get` returns it.
+        """
+        sessions = await self._client.sessions.list(limit=1000)
+        return [
+            CoordinatorInfo(
+                id=item.id,
+                name=item.title or "Coordinator",
+                harness=item.labels.get(HARNESS_LABEL_KEY),
+                model=None,
+                status=item.status,
+                created_at=item.created_at,
+            )
+            for item in sessions
+            if item.labels.get(LABEL_KEY) == LABEL_VALUE and not item.archived
+        ]
 
-    async def info(self) -> CoordinatorInfo | None:
-        """Return the coordinator, or ``None`` if it does not exist yet."""
-        session_id = await self._find_session_id()
-        if session_id is None:
-            return None
-        session = await self._client.sessions.get(session_id, include_items=False)
+    async def get(self, coordinator_id: str) -> CoordinatorInfo:
+        """Return one coordinator, with its model."""
+        try:
+            session = await self._client.sessions.get(
+                coordinator_id, include_items=False
+            )
+        except OmnigentError as error:
+            if error.status_code == httpx2.codes.NOT_FOUND:
+                raise NoCoordinatorError(coordinator_id) from error
+            raise
+        if session.labels.get(LABEL_KEY) != LABEL_VALUE:
+            # Another Omnigent session, not one of ours.
+            raise NoCoordinatorError(coordinator_id)
         return CoordinatorInfo(
-            session_id=session.id,
+            id=session.id,
+            name=session.title or "Coordinator",
             harness=session.harness,
             model=session.model_override or session.llm_model,
             status=session.status,
+            created_at=session.created_at,
         )
 
-    async def create(self, harness: str, model: str | None) -> CoordinatorInfo:
-        """Install the coordinator agent with ``harness`` and create its session."""
-        if await self._find_session_id() is not None:
-            raise CoordinatorExistsError
+    async def create(
+        self, harness: str, model: str | None, name: str
+    ) -> CoordinatorInfo:
+        """Create a coordinator on ``harness``, named ``name``."""
         known = {h.id for h in await self.harnesses()}
         if harness not in known:
             msg = f"unknown harness {harness!r}"
@@ -355,18 +386,14 @@ class Coordinator:
         host_id = (await self._host())["host_id"]
         session = await self._client.sessions.create_from_agent_id(
             agent_id,
-            title="Coordinator",
-            labels={LABEL_KEY: LABEL_VALUE},
+            title=name,
+            labels={LABEL_KEY: LABEL_VALUE, HARNESS_LABEL_KEY: harness},
             workspace=self._workspace,
             host_id=host_id,
         )
-        self._session_id = session.id
         if model:
-            await self.set_model(model)
-        info = await self.info()
-        if info is None:  # pragma: no cover - the session was just created.
-            raise NoCoordinatorError
-        return info
+            return await self.set_model(session.id, model)
+        return await self.get(session.id)
 
     async def _install_agent(self, harness: str) -> str:
         bundle = bundle_agent(self._agent_dir, harness)
@@ -378,49 +405,62 @@ class Coordinator:
             status = response.status_code
             msg = f"could not install the coordinator agent: {status} {response.text}"
             raise CoordinatorError(msg)
-        agent = response.json()
-        if agent.get("name") != AGENT_NAME:
-            msg = f"the agent in {self._agent_dir} must be named {AGENT_NAME!r}"
-            raise CoordinatorError(msg)
-        return str(agent["id"])
+        return str(response.json()["id"])
 
-    async def set_model(self, model: str | None) -> CoordinatorInfo:
+    async def rename(self, coordinator_id: str, name: str) -> CoordinatorInfo:
+        """Rename a coordinator."""
+        await self.get(coordinator_id)
+        response = await self._http.patch(
+            f"/v1/sessions/{coordinator_id}", json={"title": name}
+        )
+        if response.status_code >= httpx2.codes.BAD_REQUEST:
+            status = response.status_code
+            msg = f"could not rename the coordinator: {status} {response.text}"
+            raise CoordinatorError(msg)
+        return await self.get(coordinator_id)
+
+    async def set_model(
+        self, coordinator_id: str, model: str | None
+    ) -> CoordinatorInfo:
         """Change the model. ``None`` goes back to the harness default."""
-        session_id = await self._require_session_id()
+        await self.get(coordinator_id)
         # silent: do not add a "[System: model changed]" message to the chat,
         # which would also start a new turn.
         await self._client.sessions.set_model_override(
-            session_id, model_override=model, silent=True
+            coordinator_id, model_override=model, silent=True
         )
-        info = await self.info()
-        if info is None:  # pragma: no cover - the session exists.
-            raise NoCoordinatorError
-        return info
+        return await self.get(coordinator_id)
 
-    async def messages(self) -> list[ChatMessage]:
+    async def delete(self, coordinator_id: str) -> None:
+        """Delete a coordinator and its chat for good."""
+        await self.get(coordinator_id)
+        await self._client.sessions.delete(coordinator_id)
+
+    async def messages(self, coordinator_id: str) -> list[ChatMessage]:
         """Return the chat history, oldest first."""
-        session = await self._client.sessions.get(await self._require_session_id())
+        await self.get(coordinator_id)
+        session = await self._client.sessions.get(coordinator_id)
         found = (
             item_to_message(item) for item in session.items if isinstance(item, dict)
         )
         return [message for message in found if message is not None]
 
-    async def send(self, text: str) -> str:
+    async def send(self, coordinator_id: str, text: str) -> str:
         """Send a user message. Returns the new item id."""
+        await self.get(coordinator_id)
         event = {
             "type": "message",
             "data": {"role": "user", "content": [{"type": "input_text", "text": text}]},
         }
-        result = await self._client.sessions.post_event(
-            await self._require_session_id(), event
-        )
+        result = await self._client.sessions.post_event(coordinator_id, event)
         return str(result.get("item_id", ""))
 
-    async def events(self) -> AsyncIterator[ChatEvent]:
-        """Follow the session live. It does not replay old events."""
-        async for event in self._client.sessions.stream(
-            await self._require_session_id()
-        ):
+    async def events(self, coordinator_id: str) -> AsyncIterator[ChatEvent]:
+        """Follow a coordinator live. It does not replay old events.
+
+        Call :meth:`get` first to check that the coordinator exists.
+        """
+        async for event in self._client.sessions.stream(coordinator_id):
             chat_event = stream_event_to_chat_event(event)
             if chat_event is not None:
                 yield chat_event
