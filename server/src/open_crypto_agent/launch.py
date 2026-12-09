@@ -86,10 +86,14 @@ def start_commands(
     ]
 
 
-def stop_commands(pitchfork_bin: str) -> list[list[str]]:
-    """Return the pitchfork commands that stop everything, one daemon each."""
-    daemons = [APP_DAEMON, WEB_DAEMON, *reversed(OMNIGENT_DAEMONS)]
-    return [[pitchfork_bin, "stop", daemon] for daemon in daemons]
+ALL_DAEMONS = [APP_DAEMON, WEB_DAEMON, *reversed(OMNIGENT_DAEMONS)]
+
+
+def stop_commands(pitchfork_bin: str, running: list[str]) -> list[list[str]]:
+    """Return the pitchfork commands that stop the ``running`` daemons."""
+    return [
+        [pitchfork_bin, "stop", daemon] for daemon in ALL_DAEMONS if daemon in running
+    ]
 
 
 def run(commands: list[list[str]]) -> None:
@@ -110,8 +114,8 @@ def started_daemons(*, dev: bool) -> list[str]:
     return [*daemons, WEB_DAEMON] if dev else daemons
 
 
-def daemon_status(pitchfork_bin: str, daemon: str) -> str:
-    """Return the pitchfork status of ``daemon``, like ``running``."""
+def daemon_info(pitchfork_bin: str, daemon: str) -> dict[str, object]:
+    """Return ``pitchfork status --json`` for ``daemon``, or ``{}``."""
     result = subprocess.run(  # noqa: S603
         [pitchfork_bin, "status", "--json", daemon],
         cwd=REPO_ROOT,
@@ -120,9 +124,20 @@ def daemon_status(pitchfork_bin: str, daemon: str) -> str:
         check=False,
     )
     try:
-        return str(json.loads(result.stdout)["status"])
-    except ValueError, KeyError, TypeError:
-        return "unknown"
+        info = json.loads(result.stdout)
+    except ValueError:
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def daemon_status(pitchfork_bin: str, daemon: str) -> str:
+    """Return the pitchfork status of ``daemon``, like ``running``."""
+    return str(daemon_info(pitchfork_bin, daemon).get("status", "unknown"))
+
+
+def has_process(pitchfork_bin: str, daemon: str) -> bool:
+    """Return whether ``daemon`` has a process that ``stop`` must end."""
+    return daemon_info(pitchfork_bin, daemon).get("pid") is not None
 
 
 def check_running(pitchfork_bin: str, daemons: list[str]) -> None:
@@ -214,7 +229,8 @@ def _start(workspace: str, *, host: str, dev: bool) -> None:
     else:
         shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104
         typer.echo(f"Open:       http://{shown}:{APP_PORT}")
-    typer.echo("Logs:       pitchfork logs app (or omnigent, omnigent-host, web)")
+    others = "omnigent, omnigent-host, web" if dev else "omnigent, omnigent-host"
+    typer.echo(f"Logs:       pitchfork logs app (or {others})")
     typer.echo("Stop:       mise run stop")
 
 
@@ -234,15 +250,18 @@ def dev(workspace: WorkspaceArg, host: HostOption = DEFAULT_HOST) -> None:
 def stop() -> None:
     """Stop everything.
 
-    Daemons that are not running are skipped, so this works after both
-    ``start`` and ``dev``.
+    Only daemons with a process are stopped. ``start`` has no ``web``
+    daemon, so this skips it without a warning.
     """
     try:
         bin_path = pitchfork()
     except LaunchError as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
-    for command in stop_commands(bin_path):
+    running = [d for d in ALL_DAEMONS if has_process(bin_path, d)]
+    if not running:
+        typer.echo("Nothing is running.")
+    for command in stop_commands(bin_path, running):
         subprocess.run(command, cwd=REPO_ROOT, check=False)  # noqa: S603
 
 

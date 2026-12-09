@@ -78,13 +78,21 @@ def test_ready_url(host: str, url: str) -> None:
     assert launch.ready_url(host) == url
 
 
-def test_stop_commands_stop_everything() -> None:
-    assert launch.stop_commands("pitchfork") == [
+def test_stop_commands_stop_everything_in_order() -> None:
+    running = ["omnigent", "omnigent-host", "web", "app"]
+    assert launch.stop_commands("pitchfork", running) == [
         ["pitchfork", "stop", "app"],
         ["pitchfork", "stop", "web"],
         ["pitchfork", "stop", "omnigent-host"],
         ["pitchfork", "stop", "omnigent"],
     ]
+
+
+def test_stop_commands_skip_daemons_that_do_not_run() -> None:
+    running = ["omnigent", "omnigent-host", "app"]
+    commands = launch.stop_commands("pitchfork", running)
+    assert ["pitchfork", "stop", "web"] not in commands
+    assert len(commands) == 3  # noqa: PLR2004
 
 
 def test_launch_start_fails_on_missing_workspace(tmp_path: Path) -> None:
