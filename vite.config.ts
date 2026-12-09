@@ -15,7 +15,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     // Vite listens only on localhost. Accept any Host header, so the dev
-    // server also works behind a forwarder like `tailscale serve`.
+    // server also works behind a forwarder (a reverse proxy).
     allowedHosts: true,
     // Send API calls to the FastAPI app, so the browser sees one origin.
     proxy: {

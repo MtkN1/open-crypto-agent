@@ -96,7 +96,7 @@ If you already started Omnigent with `omnigent start`, run
 ### Open the app from another machine
 
 By default, the app listens only on this machine (`127.0.0.1`). To open it
-from another machine, for example over [Tailscale](https://tailscale.com/):
+from another machine:
 
 ```sh
 mise run start ~/crypto-agent --host 0.0.0.0
@@ -106,9 +106,7 @@ Then open `http://<this machine's address>:8000`.
 
 The app has no login. Anyone who can reach port 8000 can control your
 agents, and the agents can run commands in your workspace. Open it only on
-a network you trust. A safer way with Tailscale is to keep the default
-host and run `tailscale serve 8000`, which opens the app only to your
-tailnet. Omnigent always stays on `127.0.0.1`.
+a network you trust. Omnigent always stays on `127.0.0.1`.
 
 ### Develop the web client
 
@@ -121,9 +119,6 @@ mise run dev ~/crypto-agent
 
 Then open http://localhost:5173 (5173 is the Vite default port). Vite
 sends `/api` calls to the app on port 8000. `mise run stop` stops this too.
-
-Vite listens only on this machine, but it accepts any host name, so
-`tailscale serve 5173` works for the dev server too.
 
 ### Start by hand (without mise)
 
