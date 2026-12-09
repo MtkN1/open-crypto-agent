@@ -30,6 +30,7 @@ import {
   type Harness,
   type Model,
 } from "@/lib/api"
+import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import {
   harnessInfo,
   isReady,
@@ -74,6 +75,7 @@ export function CreateCoordinatorDialog({
   const [harness, setHarness] = React.useState<string>("")
   const [models, setModels] = React.useState<Model[]>([])
   const [model, setModel] = React.useState<string>(DEFAULT_MODEL)
+  const [effort, setEffort] = React.useState<string>(DEFAULT_EFFORT)
   // `null` until the person types a name. Until then, the name follows
   // the harness.
   const [typedName, setTypedName] = React.useState<string | null>(null)
@@ -112,6 +114,7 @@ export function CreateCoordinatorDialog({
         if (!active) return
         setModels(list)
         setModel(DEFAULT_MODEL)
+        setEffort(DEFAULT_EFFORT)
       })
       .catch(() => active && setModels([]))
     return () => {
@@ -119,12 +122,24 @@ export function CreateCoordinatorDialog({
     }
   }, [harness])
 
-  const name =
-    typedName ??
-    defaultName(
-      harnesses?.find((h) => h.id === harness),
-      takenNames
+  const selected = harnesses?.find((h) => h.id === harness)
+  const name = typedName ?? defaultName(selected, takenNames)
+  const efforts = effortOptions(
+    selected,
+    models,
+    model === DEFAULT_MODEL ? null : model
+  )
+
+  function changeModel(value: string) {
+    setModel(value)
+    // A new model may not take the effort picked for the old one.
+    const next = effortOptions(
+      selected,
+      models,
+      value === DEFAULT_MODEL ? null : value
     )
+    if (!next.includes(effort)) setEffort(DEFAULT_EFFORT)
+  }
 
   async function create(event: React.FormEvent) {
     event.preventDefault()
@@ -135,6 +150,7 @@ export function CreateCoordinatorDialog({
         await createCoordinator({
           harness,
           model: model === DEFAULT_MODEL ? null : model,
+          effort: effort === DEFAULT_EFFORT ? null : effort,
           name: name.trim(),
         })
       )
@@ -153,8 +169,9 @@ export function CreateCoordinatorDialog({
           <DialogHeader>
             <DialogTitle>New coordinator</DialogTitle>
             <DialogDescription>
-              Pick the harness the coordinator runs on. You can change the model
-              and the name later, but not the harness.
+              Pick the harness the coordinator runs on. You can change the
+              model, the reasoning effort, and the name later, but not the
+              harness.
             </DialogDescription>
           </DialogHeader>
           <HarnessPicker
@@ -175,7 +192,11 @@ export function CreateCoordinatorDialog({
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="model">Model</Label>
-            <Select value={model} onValueChange={setModel} disabled={!harness}>
+            <Select
+              value={model}
+              onValueChange={changeModel}
+              disabled={!harness}
+            >
               <SelectTrigger id="model" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -190,6 +211,26 @@ export function CreateCoordinatorDialog({
               </SelectContent>
             </Select>
           </div>
+          {efforts.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="effort">Reasoning effort</Label>
+              <Select value={effort} onValueChange={setEffort}>
+                <SelectTrigger id="effort" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={DEFAULT_EFFORT}>
+                    Harness default
+                  </SelectItem>
+                  {efforts.map((e) => (
+                    <SelectItem key={e} value={e}>
+                      {effortLabel(e)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button

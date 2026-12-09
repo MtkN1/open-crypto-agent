@@ -23,6 +23,7 @@ from open_crypto_agent.coordinator import (
     TextDelta,
     agent_name,
     bundle_agent,
+    harness_efforts,
     harness_status,
     item_to_message,
     stream_event_to_chat_event,
@@ -31,6 +32,7 @@ from open_crypto_agent.coordinator import (
 REPO_AGENT_DIR = Path(__file__).resolve().parents[2] / "agents" / "coordinator"
 AGENT_ID = "agent1"
 BASE_URL = "http://omnigent.test"
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 pytestmark = pytest.mark.anyio
 
@@ -93,6 +95,20 @@ def test_repo_agent_has_no_harness() -> None:
     assert "\nname: coordinator\n" in config
     assert "\nexecutor:" not in config
     assert (REPO_AGENT_DIR / "AGENTS.md").is_file()
+
+
+def test_harness_efforts() -> None:
+    assert harness_efforts("claude-native") == CLAUDE_EFFORTS
+    assert harness_efforts("codex") == (
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+    )
+    assert harness_efforts("cursor") == ()
+    assert harness_efforts("not-a-harness") == ()
 
 
 def test_harness_status() -> None:
@@ -281,7 +297,16 @@ class FakeOmnigent:
                     "displayName": "Opus",
                     "isDefault": True,
                 },
-                {"id": "haiku", "model": "claude-haiku-5-5", "displayName": "Haiku"},
+                {
+                    "id": "haiku",
+                    "model": "claude-haiku-5-5",
+                    "displayName": "Haiku",
+                    # Some harnesses list the efforts of each model.
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": "low"},
+                        {"reasoningEffort": "high", "description": "Deep"},
+                    ],
+                },
             ]
             return 200, ({"models": rows})
         return 404, ({"error": {"message": f"no route {route}"}})
@@ -296,7 +321,10 @@ class FakeOmnigent:
             body = json.loads(content)
             self.created.append(body)
             row = session_row(
-                f"new{len(self.created)}", body["labels"], title=body["title"]
+                f"new{len(self.created)}",
+                body["labels"],
+                title=body["title"],
+                reasoning_effort=body.get("reasoning_effort"),
             )
             self.sessions[str(row["id"])] = row
             return 200, row
@@ -309,7 +337,14 @@ class FakeOmnigent:
         if method == "PATCH":
             body = json.loads(content)
             self.patched.append((parts[0], body))
-            row.update({k: v for k, v in body.items() if k != "silent"})
+            # Omnigent clears a field when it gets "default".
+            row.update(
+                {
+                    k: None if v == "default" else v
+                    for k, v in body.items()
+                    if k != "silent"
+                }
+            )
             return 200, row
         if method == "DELETE":
             self.deleted.append(parts[0])
@@ -352,8 +387,13 @@ async def test_harnesses_come_from_builtin_agents(tmp_path: Path) -> None:
     coordinators, client = make_coordinators(FakeOmnigent(), make_agent_dir(tmp_path))
     async with client:
         assert await coordinators.harnesses() == [
-            Harness(id="claude-native", status="ready"),
-            Harness(id="claude-sdk", status="needs-auth", label="Claude SDK"),
+            Harness(id="claude-native", status="ready", efforts=CLAUDE_EFFORTS),
+            Harness(
+                id="claude-sdk",
+                status="needs-auth",
+                label="Claude SDK",
+                efforts=CLAUDE_EFFORTS,
+            ),
         ]
 
 
@@ -361,8 +401,10 @@ async def test_models(tmp_path: Path) -> None:
     coordinators, client = make_coordinators(FakeOmnigent(), make_agent_dir(tmp_path))
     async with client:
         assert await coordinators.models("claude-native") == [
-            Model(id="claude-opus-5-5", name="Opus", default=True),
-            Model(id="claude-haiku-5-5", name="Haiku"),
+            Model(
+                id="claude-opus-5-5", name="Opus", default=True, efforts=CLAUDE_EFFORTS
+            ),
+            Model(id="claude-haiku-5-5", name="Haiku", efforts=("low", "high")),
         ]
         assert await coordinators.models("open-responses") == []
 
@@ -394,13 +436,15 @@ async def test_create_many(tmp_path: Path) -> None:
     coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
     async with client:
         first = await coordinators.create("claude-native", "claude-haiku-5-5", "One")
-        second = await coordinators.create("claude-sdk", None, "Two")
+        second = await coordinators.create("claude-sdk", None, "Two", "high")
         listed = await coordinators.list_all()
     names = [files["config.yaml"].split("\n")[1] for files in fake.installed]
     assert names == ["name: coordinator-claude-native", "name: coordinator-claude-sdk"]
     assert fake.created[0]["agent_id"] == AGENT_ID
     assert fake.created[0]["host_id"] == "h1"
     assert fake.created[0]["title"] == "One"
+    assert "reasoning_effort" not in fake.created[0]
+    assert fake.created[1]["reasoning_effort"] == "high"
     assert fake.created[1]["labels"] == {
         "oca.role": "coordinator",
         "oca.harness": "claude-sdk",
@@ -409,7 +453,7 @@ async def test_create_many(tmp_path: Path) -> None:
         ("new1", {"model_override": "claude-haiku-5-5", "silent": True})
     ]
     assert (first.id, first.name, first.model) == ("new1", "One", "claude-haiku-5-5")
-    assert (second.id, second.model) == ("new2", None)
+    assert (second.id, second.model, second.effort) == ("new2", None, "high")
     assert [c.name for c in listed] == ["One", "Two"]
 
 
@@ -420,6 +464,17 @@ async def test_create_rejects_an_unknown_harness(tmp_path: Path) -> None:
         with pytest.raises(CoordinatorError, match="unknown harness"):
             await coordinators.create("codex", None, "X")
     assert fake.installed == []
+
+
+async def test_create_rejects_an_effort_the_harness_does_not_take(
+    tmp_path: Path,
+) -> None:
+    fake = FakeOmnigent()
+    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    async with client:
+        with pytest.raises(CoordinatorError, match="does not take effort 'none'"):
+            await coordinators.create("claude-native", None, "X", "none")
+    assert fake.created == []
 
 
 async def test_create_needs_a_host(tmp_path: Path) -> None:
@@ -456,10 +511,17 @@ async def test_chat_rename_and_delete(tmp_path: Path) -> None:
         assert await coordinators.send("c1", "hello") == "i9"
         assert (await coordinators.rename("c1", "Renamed")).name == "Renamed"
         assert (await coordinators.set_model("c1", "opus")).model == "opus"
+        assert (await coordinators.set_effort("c1", "max")).effort == "max"
+        assert (await coordinators.set_effort("c1", None)).effort is None
+        with pytest.raises(CoordinatorError, match="does not take effort"):
+            await coordinators.set_effort("c1", "minimal")
         await coordinators.delete("c1")
         assert await coordinators.list_all() == []
     assert fake.posted[0][1]["data"]["content"] == [
         {"type": "input_text", "text": "hello"}
     ]
     assert fake.patched[0] == ("c1", {"title": "Renamed"})
+    # Not silent, so Omnigent passes the effort to the running harness.
+    assert ("c1", {"reasoning_effort": "max"}) in fake.patched
+    assert ("c1", {"reasoning_effort": "default"}) in fake.patched
     assert fake.deleted == ["c1"]

@@ -6,12 +6,16 @@ export type Harness = {
   status: "ready" | "needs-auth" | "binary-missing" | "unavailable" | string
   /** The name Omnigent gives the harness, if it gives one. */
   label?: string | null
+  /** Reasoning efforts the harness takes, weakest first. Empty if none. */
+  efforts: string[]
 }
 
 export type Model = {
   id: string
   name: string
   default: boolean
+  /** Reasoning efforts this model takes, weakest first. */
+  efforts: string[]
 }
 
 export type Coordinator = {
@@ -20,6 +24,8 @@ export type Coordinator = {
   harness: string | null
   /** `null` for the harness default. Always `null` in the list. */
   model: string | null
+  /** Reasoning effort. `null` for the harness default. */
+  effort: string | null
   status: string
   created_at: number
 }
@@ -83,6 +89,7 @@ export function getCoordinator(id: string): Promise<Coordinator> {
 export function createCoordinator(input: {
   harness: string
   model: string | null
+  effort: string | null
   name: string
 }): Promise<Coordinator> {
   return request("/api/coordinators", {
@@ -91,10 +98,13 @@ export function createCoordinator(input: {
   })
 }
 
-/** Send only what changes. `model: null` goes back to the harness default. */
+/**
+ * Send only what changes. `model: null` and `effort: null` go back to the
+ * harness default.
+ */
 export function updateCoordinator(
   id: string,
-  changes: { name?: string; model?: string | null }
+  changes: { name?: string; model?: string | null; effort?: string | null }
 ): Promise<Coordinator> {
   return request(coordinatorPath(id), {
     method: "PATCH",

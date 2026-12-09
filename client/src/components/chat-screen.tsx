@@ -31,14 +31,17 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import {
   followStream,
+  listHarnesses,
   listMessages,
   listModels,
   sendMessage,
   updateCoordinator,
   type ChatMessage,
   type Coordinator,
+  type Harness,
   type Model,
 } from "@/lib/api"
+import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
 
 const DEFAULT_MODEL = "__default__"
@@ -230,12 +233,19 @@ function CoordinatorHeader({
   onChange: (coordinator: Coordinator) => void
 }) {
   const [models, setModels] = React.useState<Model[]>([])
+  const [harness, setHarness] = React.useState<Harness>()
 
   React.useEffect(() => {
     if (!coordinator.harness) return
     listModels(coordinator.harness)
       .then(setModels)
       .catch(() => setModels([]))
+    // The harness list has the efforts for harnesses that list no models.
+    listHarnesses()
+      .then((list) =>
+        setHarness(list.find((h) => h.id === coordinator.harness))
+      )
+      .catch(() => setHarness(undefined))
   }, [coordinator.harness])
 
   const current = coordinator.model ?? DEFAULT_MODEL
@@ -243,12 +253,28 @@ function CoordinatorHeader({
   const options =
     current === DEFAULT_MODEL || models.some((m) => m.id === current)
       ? models
-      : [{ id: current, name: current, default: false }, ...models]
+      : [{ id: current, name: current, default: false, efforts: [] }, ...models]
+
+  const currentEffort = coordinator.effort ?? DEFAULT_EFFORT
+  const listed = effortOptions(harness, models, coordinator.model)
+  // The same for the effort.
+  const efforts =
+    currentEffort === DEFAULT_EFFORT || listed.includes(currentEffort)
+      ? listed
+      : [currentEffort, ...listed]
 
   async function change(value: string) {
     onChange(
       await updateCoordinator(coordinator.id, {
         model: value === DEFAULT_MODEL ? null : value,
+      })
+    )
+  }
+
+  async function changeEffort(value: string) {
+    onChange(
+      await updateCoordinator(coordinator.id, {
+        effort: value === DEFAULT_EFFORT ? null : value,
       })
     )
   }
@@ -263,7 +289,7 @@ function CoordinatorHeader({
         </span>
       )}
       <span className="text-xs text-muted-foreground">{status}</span>
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-2">
         <Select value={current} onValueChange={change}>
           <SelectTrigger size="sm" aria-label="Model">
             <SelectValue />
@@ -277,6 +303,21 @@ function CoordinatorHeader({
             ))}
           </SelectContent>
         </Select>
+        {efforts.length > 0 && (
+          <Select value={currentEffort} onValueChange={changeEffort}>
+            <SelectTrigger size="sm" aria-label="Reasoning effort">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
+              {efforts.map((e) => (
+                <SelectItem key={e} value={e}>
+                  {effortLabel(e)} effort
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
     </header>
   )

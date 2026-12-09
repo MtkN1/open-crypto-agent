@@ -44,13 +44,15 @@ class FakeCoordinators:
         self.sent: list[tuple[str, str]] = []
 
     async def harnesses(self) -> list[Harness]:
-        return [Harness(id="claude-native", status="ready")]
+        return [Harness(id="claude-native", status="ready", efforts=("low", "high"))]
 
     async def models(self, harness: str) -> list[Model]:
         if harness == "bad":
             msg = "unknown harness"
             raise CoordinatorError(msg)
-        return [Model(id="claude-opus-5-5", name="Opus", default=True)]
+        return [
+            Model(id="claude-opus-5-5", name="Opus", default=True, efforts=("high",))
+        ]
 
     async def list_all(self) -> list[CoordinatorInfo]:
         return list(self.coordinators.values())
@@ -61,9 +63,14 @@ class FakeCoordinators:
         return self.coordinators[coordinator_id]
 
     async def create(
-        self, harness: str, model: str | None, name: str
+        self, harness: str, model: str | None, name: str, effort: str | None = None
     ) -> CoordinatorInfo:
-        new = info(f"c{len(self.coordinators) + 1}", harness=harness, model=model)
+        new = info(
+            f"c{len(self.coordinators) + 1}",
+            harness=harness,
+            model=model,
+            effort=effort,
+        )
         new = dataclasses.replace(new, name=name)
         self.coordinators[new.id] = new
         return new
@@ -78,6 +85,13 @@ class FakeCoordinators:
     ) -> CoordinatorInfo:
         current = await self.get(coordinator_id)
         self.coordinators[coordinator_id] = dataclasses.replace(current, model=model)
+        return self.coordinators[coordinator_id]
+
+    async def set_effort(
+        self, coordinator_id: str, effort: str | None
+    ) -> CoordinatorInfo:
+        current = await self.get(coordinator_id)
+        self.coordinators[coordinator_id] = dataclasses.replace(current, effort=effort)
         return self.coordinators[coordinator_id]
 
     async def delete(self, coordinator_id: str) -> None:
@@ -109,11 +123,18 @@ def client_with(coordinators: FakeCoordinators) -> TestClient:
 def test_list_harnesses_and_models() -> None:
     with client_with(FakeCoordinators()) as client:
         assert client.get("/api/harnesses").json() == [
-            {"id": "claude-native", "status": "ready", "label": None}
+            {
+                "id": "claude-native",
+                "status": "ready",
+                "label": None,
+                "efforts": ["low", "high"],
+            }
         ]
         models = client.get("/api/harnesses/claude-native/models").json()
         bad = client.get("/api/harnesses/bad/models")
-    assert models == [{"id": "claude-opus-5-5", "name": "Opus", "default": True}]
+    assert models == [
+        {"id": "claude-opus-5-5", "name": "Opus", "default": True, "efforts": ["high"]}
+    ]
     assert bad.status_code == HTTPStatus.BAD_REQUEST
     assert bad.json() == {"detail": "unknown harness"}
 
@@ -140,7 +161,12 @@ def test_create_list_and_get() -> None:
         )
         second = client.post(
             "/api/coordinators",
-            json={"harness": "claude-sdk", "name": "Two", "model": "haiku"},
+            json={
+                "harness": "claude-sdk",
+                "name": "Two",
+                "model": "haiku",
+                "effort": "high",
+            },
         )
         listed = client.get("/api/coordinators").json()
         got = client.get("/api/coordinators/c2").json()
@@ -151,10 +177,12 @@ def test_create_list_and_get() -> None:
         "name": "One",
         "harness": "claude-native",
         "model": None,
+        "effort": None,
         "status": "idle",
         "created_at": 100,
     }
     assert second.json()["harness"] == "claude-sdk"
+    assert second.json()["effort"] == "high"
     assert [c["name"] for c in listed] == ["One", "Two"]
     assert got["model"] == "haiku"
     assert no_name.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
@@ -171,6 +199,17 @@ def test_rename_and_change_model() -> None:
     assert (changed["name"], changed["model"]) == ("Main", "haiku")
     assert reset["model"] is None
     assert empty.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+
+
+def test_change_effort() -> None:
+    fake = FakeCoordinators(info())
+    with client_with(fake) as client:
+        changed = client.patch("/api/coordinators/c1", json={"effort": "high"}).json()
+        renamed = client.patch("/api/coordinators/c1", json={"name": "Main"}).json()
+        reset = client.patch("/api/coordinators/c1", json={"effort": None}).json()
+    assert changed["effort"] == "high"
+    assert renamed["effort"] == "high"
+    assert reset["effort"] is None
 
 
 def test_delete() -> None:
