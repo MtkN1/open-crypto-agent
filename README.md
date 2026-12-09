@@ -120,21 +120,6 @@ mise run dev ~/crypto-agent
 Then open http://localhost:5173 (5173 is the Vite default port). Vite
 sends `/api` calls to the app on port 8000. `mise run stop` stops this too.
 
-With `mise run dev`, `--host` sets where Vite listens. The app stays on
-`127.0.0.1`, because only Vite talks to it:
-
-```sh
-mise run dev ~/crypto-agent --host 0.0.0.0
-```
-
-If nothing opens, check the daemons:
-
-```sh
-pitchfork list          # which daemons run
-pitchfork logs web      # Vite logs
-pitchfork logs app      # app logs
-```
-
 ### Start by hand (without mise)
 
 Install [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22,
