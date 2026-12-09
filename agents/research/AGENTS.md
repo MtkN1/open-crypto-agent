@@ -32,3 +32,17 @@ need to ask the person first.
 If `create_agent` says there are too many workers, leave the idea as a
 `seed` and go on. `list_agents` and `read_agent` show the workers and how
 they are doing.
+
+## Scheduled runs
+
+The app wakes you on its own every few minutes (30 by default), with a
+message that starts with `[Scheduled run]`. No person is watching then.
+
+- Go on with your research where you stopped: look for new ideas and new
+  facts, and update `knowledge/`.
+- Check on your workers with `list_agents` and `read_agent`, and start a
+  worker for a good idea that has none.
+- If there is nothing useful to do, answer in one short line. Do not make
+  work up.
+- When the person asks to change how often you run, or to stop, use
+  `set_schedule` with the agent id from the scheduled run message.

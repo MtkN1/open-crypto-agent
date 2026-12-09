@@ -21,6 +21,7 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    Schedule,
     StatusChanged,
     TextDelta,
     agent_name,
@@ -29,6 +30,7 @@ from open_crypto_agent.agents import (
     harness_efforts,
     harness_status,
     item_to_message,
+    schedule_from_labels,
     stream_event_to_chat_event,
 )
 
@@ -432,6 +434,9 @@ class FakeOmnigent:
         if method == "PATCH":
             body = json.loads(content)
             self.patched.append((parts[0], body))
+            if "labels" in body:
+                # Omnigent merges labels.
+                body = body | {"labels": row["labels"] | body["labels"]}
             # Omnigent clears a field when it gets "default".
             row.update(
                 {
@@ -568,7 +573,12 @@ async def test_create_many(tmp_path: Path) -> None:
     assert fake.created[1]["labels"] == {
         "oca.role": "worker",
         "oca.harness": "claude-sdk",
+        "oca.schedule": "on",
+        "oca.schedule.every": "30",
     }
+    assert fake.created[0]["labels"]["oca.schedule"] == "off"
+    assert first.schedule == Schedule(enabled=False, every=30)
+    assert second.schedule == Schedule(enabled=True, every=30)
     assert fake.patched == [
         ("new1", {"model_override": "claude-haiku-5-5", "silent": True})
     ]
@@ -656,3 +666,31 @@ async def test_chat_rename_and_delete(tmp_path: Path) -> None:
     assert ("c1", {"reasoning_effort": "max"}) in fake.patched
     assert ("c1", {"reasoning_effort": "default"}) in fake.patched
     assert fake.deleted == ["c1"]
+
+
+async def test_set_schedule(tmp_path: Path) -> None:
+    fake = FakeOmnigent([session_row("w1", WORKER_LABELS)])
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
+    async with client:
+        before = await agents.get("w1")
+        on = await agents.set_schedule("w1", enabled=True)
+        faster = await agents.set_schedule("w1", every=10)
+        with pytest.raises(AgentError, match="1 to 1440"):
+            await agents.set_schedule("w1", every=0)
+        listed = await agents.list_all()
+    # A session from before schedules has none.
+    assert before.schedule == Schedule(enabled=False, every=30)
+    assert on.schedule == Schedule(enabled=True, every=30)
+    assert faster.schedule == Schedule(enabled=True, every=10)
+    assert listed[0].schedule == faster.schedule
+    assert fake.sessions["w1"]["labels"]["oca.role"] == "worker"
+    assert fake.patched[-1] == (
+        "w1",
+        {"labels": {"oca.schedule": "on", "oca.schedule.every": "10"}},
+    )
+
+
+def test_schedule_from_bad_labels() -> None:
+    labels = {"oca.schedule": "on", "oca.schedule.every": "soon"}
+    assert schedule_from_labels(labels) == Schedule(enabled=True, every=30)
+    assert schedule_from_labels({"oca.schedule.every": "99999"}) == Schedule()

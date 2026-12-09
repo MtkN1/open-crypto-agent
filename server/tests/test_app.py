@@ -15,8 +15,11 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    Schedule,
     StatusChanged,
     TextDelta,
+    check_every,
+    default_schedule,
 )
 from open_crypto_agent.app import app
 
@@ -63,13 +66,15 @@ class FakeAgents:
             raise NoAgentError(agent_id)
         return self.agents[agent_id]
 
-    async def create(
+    async def create(  # noqa: PLR0913 - optional choices.
         self,
         role: str,
         harness: str,
         model: str | None,
         name: str,
         effort: str | None = None,
+        *,
+        schedule: Schedule | None = None,
     ) -> AgentInfo:
         new = info(
             f"c{len(self.agents) + 1}",
@@ -77,6 +82,7 @@ class FakeAgents:
             harness=harness,
             model=model,
             effort=effort,
+            schedule=schedule or default_schedule(role),
         )
         new = dataclasses.replace(new, name=name)
         self.agents[new.id] = new
@@ -95,6 +101,18 @@ class FakeAgents:
     async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo:
         current = await self.get(agent_id)
         self.agents[agent_id] = dataclasses.replace(current, effort=effort)
+        return self.agents[agent_id]
+
+    async def set_schedule(
+        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
+    ) -> AgentInfo:
+        current = await self.get(agent_id)
+        schedule = Schedule(
+            enabled=current.schedule.enabled if enabled is None else enabled,
+            every=current.schedule.every if every is None else every,
+        )
+        check_every(schedule.every)
+        self.agents[agent_id] = dataclasses.replace(current, schedule=schedule)
         return self.agents[agent_id]
 
     async def delete(self, agent_id: str) -> None:
@@ -193,6 +211,7 @@ def test_create_list_and_get() -> None:
         "effort": None,
         "status": "idle",
         "created_at": 100,
+        "schedule": {"enabled": False, "every_minutes": 30},
     }
     assert second.json()["harness"] == "claude-sdk"
     assert second.json()["effort"] == "high"
@@ -270,3 +289,36 @@ def test_stream_sends_server_sent_events() -> None:
         'event: message\ndata: {"id": "a1", "role": "assistant", "text": "Hello", '
         '"created_at": null}\n\n'
     )
+
+
+def test_schedule_on_create_and_update() -> None:
+    with client_with(FakeAgents()) as client:
+        worker = client.post(
+            "/api/agents",
+            json={"role": "worker", "harness": "claude-native", "name": "W"},
+        ).json()
+        coordinator = client.post(
+            "/api/agents",
+            json={
+                "role": "coordinator",
+                "harness": "claude-native",
+                "name": "C",
+                "schedule": {"every_minutes": 45},
+            },
+        ).json()
+        off = client.patch(
+            f"/api/agents/{worker['id']}", json={"schedule": {"enabled": False}}
+        ).json()
+        changed = client.patch(
+            f"/api/agents/{worker['id']}",
+            json={"schedule": {"enabled": True, "every_minutes": 10}},
+        ).json()
+        too_long = client.patch(
+            f"/api/agents/{worker['id']}", json={"schedule": {"every_minutes": 2000}}
+        )
+    assert worker["schedule"] == {"enabled": True, "every_minutes": 30}
+    # The coordinator starts off, even with minutes.
+    assert coordinator["schedule"] == {"enabled": False, "every_minutes": 45}
+    assert off["schedule"] == {"enabled": False, "every_minutes": 30}
+    assert changed["schedule"] == {"enabled": True, "every_minutes": 10}
+    assert too_long.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

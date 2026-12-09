@@ -32,3 +32,19 @@ create a research agent for it, or send the direction to one that exists.
 When the person brings an idea that is ready to build, write it to
 `knowledge/ideas/` and create a worker for it. Tell the person what you
 created.
+
+## Scheduled runs
+
+The app can wake an agent on its own, every few minutes (30 by default),
+with a message that starts with `[Scheduled run]`. A run is skipped while
+the agent is busy. New research agents and workers have it on. You start
+with it off.
+
+- When the person asks to turn scheduled runs on or off, or to change how
+  often they come, use `set_schedule`. This works for any agent, you too.
+  A scheduled run message tells each agent its own id, and
+  `list_agents` shows every agent's schedule.
+- `create_agent` takes `scheduled` and `every_minutes` too.
+- If you get a scheduled run: check how the other agents are doing with
+  `list_agents` and `read_agent`, and keep `knowledge/` in order. If there
+  is nothing to do, answer in one short line.

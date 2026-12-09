@@ -2,6 +2,7 @@ import * as React from "react"
 import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react"
 
 import { HarnessIcon } from "@/components/harness-icon"
+import { ScheduleSelect } from "@/components/schedule-select"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -30,6 +31,7 @@ import {
   type Harness,
   type Model,
   type Role,
+  type Schedule,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import {
@@ -40,6 +42,7 @@ import {
   STATUS_TEXT,
 } from "@/lib/harnesses"
 import { ROLE_INFO, ROLES } from "@/lib/roles"
+import { defaultSchedule } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_MODEL = "__default__"
@@ -87,6 +90,10 @@ export function CreateAgentDialog({
   // `null` until the person types a name. Until then, the name follows
   // the role and the harness.
   const [typedName, setTypedName] = React.useState<string | null>(null)
+  // `null` until the person picks one. Until then, it follows the role.
+  const [pickedSchedule, setPickedSchedule] = React.useState<Schedule | null>(
+    null
+  )
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [showMore, setShowMore] = React.useState(false)
@@ -100,6 +107,7 @@ export function CreateAgentDialog({
         if (!active) return
         setError(null)
         setTypedName(null)
+        setPickedSchedule(null)
         setRole(initialRole)
         const sorted = sortHarnesses(list)
         setHarnesses(sorted)
@@ -133,6 +141,7 @@ export function CreateAgentDialog({
 
   const selected = harnesses?.find((h) => h.id === harness)
   const name = typedName ?? defaultName(selected, role, takenNames)
+  const schedule = pickedSchedule ?? defaultSchedule(role)
   const efforts = effortOptions(
     selected,
     models,
@@ -162,6 +171,7 @@ export function CreateAgentDialog({
           model: model === DEFAULT_MODEL ? null : model,
           effort: effort === DEFAULT_EFFORT ? null : effort,
           name: name.trim(),
+          schedule,
         })
       )
       onOpenChange(false)
@@ -185,8 +195,8 @@ export function CreateAgentDialog({
             <DialogTitle>New agent</DialogTitle>
             <DialogDescription>
               Pick what the agent does and the harness it runs on. You can
-              change the model, the reasoning effort, and the name later, but
-              not the role or the harness.
+              change the model, the reasoning effort, the scheduled runs, and
+              the name later, but not the role or the harness.
             </DialogDescription>
           </DialogHeader>
           <div className="-mx-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-0.5">
@@ -265,6 +275,19 @@ export function CreateAgentDialog({
                 </Select>
               </div>
             )}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="schedule">Scheduled runs</Label>
+              <ScheduleSelect
+                id="schedule"
+                value={schedule}
+                onChange={setPickedSchedule}
+                className="w-full"
+              />
+              <p className="text-xs text-muted-foreground">
+                The app wakes the agent on its own, so it goes on with its work.
+                A run is skipped while the agent is busy.
+              </p>
+            </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
           </div>
           <DialogFooter className="shrink-0">

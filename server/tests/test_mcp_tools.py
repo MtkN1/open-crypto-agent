@@ -85,6 +85,7 @@ def test_lists_the_tools() -> None:
         "create_agent",
         "send_to_agent",
         "read_agent",
+        "set_schedule",
     }
 
 
@@ -102,6 +103,7 @@ def test_list_agents() -> None:
             "name": "carry",
             "harness": "claude-native",
             "status": "idle",
+            "schedule": {"enabled": False, "every_minutes": 30},
         }
     ]
     assert bad["isError"] is True
@@ -127,6 +129,42 @@ def test_create_a_worker_with_a_first_message() -> None:
     assert fake.sent == [
         (created["id"], "You own knowledge/ideas/funding-rate-carry.md.")
     ]
+
+
+def test_create_with_a_schedule() -> None:
+    fake = Agents(info("c1"))
+    with client_with(fake) as client:
+        default = result_data(call(client, "create_agent", role="research", name="r"))
+        custom = result_data(
+            call(
+                client,
+                "create_agent",
+                role="worker",
+                name="w",
+                every_minutes=10,
+            )
+        )
+        off = result_data(
+            call(client, "create_agent", role="worker", name="x", scheduled=False)
+        )
+    assert default["schedule"] == {"enabled": True, "every_minutes": 30}
+    assert custom["schedule"] == {"enabled": True, "every_minutes": 10}
+    assert off["schedule"] == {"enabled": False, "every_minutes": 30}
+
+
+def test_set_schedule() -> None:
+    fake = Agents(info("w1", role="worker"))
+    with client_with(fake) as client:
+        on = result_data(call(client, "set_schedule", agent_id="w1", enabled=True))
+        faster = result_data(
+            call(client, "set_schedule", agent_id="w1", every_minutes=15)
+        )
+        bad = call(client, "set_schedule", agent_id="w1", every_minutes=0)
+        missing = call(client, "set_schedule", agent_id="nope", enabled=False)
+    assert on["schedule"] == {"enabled": True, "every_minutes": 30}
+    assert faster["schedule"] == {"enabled": True, "every_minutes": 15}
+    assert bad["isError"] is True
+    assert missing["isError"] is True
 
 
 def test_agents_cannot_create_coordinators() -> None:

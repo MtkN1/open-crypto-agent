@@ -23,3 +23,16 @@ strategy: you test it, build it, and keep it running well.
   operations rules below say. Stay inside the money and risk that
   `knowledge/policy.md` allows. If it says nothing about real money, do
   not trade with real money. Ask the person first.
+
+## Scheduled runs
+
+The app may wake you on its own every few minutes (30 by default), with a
+message that starts with `[Scheduled run]`. No person is watching then.
+
+- Read your `NOTES.md` and go on with the next step there: test, improve,
+  or check on your running bot and its logs.
+- Write what you did and what is next to `NOTES.md` before you end.
+- If there is nothing useful to do, answer in one short line. Do not make
+  work up.
+- You cannot change your own schedule. The person can change it in the
+  app, or ask the coordinator.

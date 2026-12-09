@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from mcp.server.fastmcp import FastMCP
 
-from open_crypto_agent.agents import MCP_ROLES, AgentError, check_role
+from open_crypto_agent.agents import (
+    MCP_ROLES,
+    AgentError,
+    Schedule,
+    check_role,
+    default_schedule,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,13 +39,18 @@ class AgentTools(Protocol):
     async def harnesses(self) -> list[Harness]: ...
     async def list_all(self, role: str | None = None) -> list[AgentInfo]: ...
     async def get(self, agent_id: str) -> AgentInfo: ...
-    async def create(
+    async def create(  # noqa: PLR0913 - optional choices.
         self,
         role: str,
         harness: str,
         model: str | None,
         name: str,
         effort: str | None = None,
+        *,
+        schedule: Schedule | None = None,
+    ) -> AgentInfo: ...
+    async def set_schedule(
+        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
     ) -> AgentInfo: ...
     async def messages(self, agent_id: str) -> list[ChatMessage]: ...
     async def send(self, agent_id: str, text: str) -> str: ...
@@ -73,6 +84,10 @@ def _agent_row(agent: AgentInfo) -> dict[str, Any]:
         "name": agent.name,
         "harness": agent.harness,
         "status": agent.status,
+        "schedule": {
+            "enabled": agent.schedule.enabled,
+            "every_minutes": agent.schedule.every,
+        },
     }
 
 
@@ -151,6 +166,8 @@ def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
         harness: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        scheduled: bool | None = None,
+        every_minutes: int | None = None,
     ) -> dict[str, Any]:
         """Create a research agent or a worker, and maybe give it a first task.
 
@@ -162,6 +179,11 @@ def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
           name the idea file it owns, like knowledge/ideas/<name>.md.
         harness: Leave it out to use a ready harness. See list_harnesses.
         model, effort: Leave them out for the harness default.
+        scheduled: Whether the app wakes the agent on its own, every
+          every_minutes. Leave it out for the default: on for research
+          agents and workers.
+        every_minutes: Minutes between two scheduled runs. Leave it out
+          for 30.
 
         There is a limit on the number of workers. When it is reached, this
         fails: leave the idea as a seed and try again later.
@@ -169,10 +191,39 @@ def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
         agents = get_agents()
         await check_can_create(agents, role, limits)
         chosen = harness or await pick_harness(agents)
-        created = await agents.create(role, chosen, model, name, effort)
+        default = default_schedule(role)
+        schedule = Schedule(
+            enabled=default.enabled if scheduled is None else scheduled,
+            every=every_minutes or default.every,
+        )
+        created = await agents.create(
+            role, chosen, model, name, effort, schedule=schedule
+        )
         if message:
             await agents.send(created.id, message)
         return _agent_row(created)
+
+    @mcp.tool()
+    async def set_schedule(
+        agent_id: str,
+        enabled: bool | None = None,  # noqa: FBT001 - an MCP tool argument.
+        every_minutes: int | None = None,
+    ) -> dict[str, Any]:
+        """Turn an agent's scheduled runs on or off, or change how often.
+
+        When on, the app sends the agent a message every every_minutes
+        minutes, so it goes on with its work on its own. A run is skipped
+        while the agent is still busy.
+
+        agent_id: The agent. A scheduled run tells an agent its own id.
+        enabled: true to turn it on, false to turn it off. Leave it out to
+          keep it as it is.
+        every_minutes: 1 to 1440. Leave it out to keep it as it is.
+        """
+        updated = await get_agents().set_schedule(
+            agent_id, enabled=enabled, every=every_minutes
+        )
+        return _agent_row(updated)
 
     @mcp.tool()
     async def send_to_agent(agent_id: str, text: str) -> str:
