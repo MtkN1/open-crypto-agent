@@ -2,6 +2,7 @@ import * as React from "react"
 import { ArrowUpIcon, CircleAlertIcon, PlusIcon } from "lucide-react"
 import { Streamdown } from "streamdown"
 
+import { AgentStatusIcon } from "@/components/agent-status-icon"
 import { HarnessIcon } from "@/components/harness-icon"
 import { ScheduleSelect } from "@/components/schedule-select"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -46,6 +47,7 @@ import {
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
 import { ROLE_INFO } from "@/lib/roles"
+import { statusLabel } from "@/lib/status"
 
 const DEFAULT_MODEL = "__default__"
 
@@ -65,10 +67,13 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
 export function ChatScreen({
   agent,
   onChange,
+  onStatus,
   onCreate,
 }: {
   agent: Agent | null
   onChange: (agent: Agent) => void
+  /** The live status of the agent changed. */
+  onStatus?: (id: string, status: string) => void
   onCreate: () => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
@@ -77,6 +82,11 @@ export function ChatScreen({
   const [error, setError] = React.useState<string | null>(null)
   const id = agent?.id ?? null
   const ready = id !== null
+  // Keep the latest callback without opening the stream again.
+  const onStatusRef = React.useRef(onStatus)
+  React.useEffect(() => {
+    onStatusRef.current = onStatus
+  })
 
   React.useEffect(() => {
     if (id === null) return
@@ -93,6 +103,7 @@ export function ChatScreen({
       },
       onStatus: (next) => {
         setStatus(next)
+        onStatusRef.current?.(id, next)
         if (next === "running") return
         setDraft("")
         // Some items, like a harness error, only reach the stream as a
@@ -298,7 +309,13 @@ function AgentHeader({
           {harnessInfo(agent.harness).label}
         </span>
       )}
-      <span className="text-xs text-muted-foreground">{status}</span>
+      <span
+        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        data-testid="agent-status"
+      >
+        <AgentStatusIcon status={status} />
+        {statusLabel(status)}
+      </span>
       <div className="ml-auto flex items-center gap-2">
         <ScheduleSelect
           value={agent.schedule}

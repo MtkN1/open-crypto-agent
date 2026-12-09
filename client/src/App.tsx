@@ -10,9 +10,13 @@ import { CreateAgentDialog } from "@/components/create-agent-dialog"
 import { SecretsDialog } from "@/components/secrets-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { getAgent, listAgents, type Agent, type Role } from "@/lib/api"
+import { isWorking } from "@/lib/status"
 
 /** How often to load the list again, in ms. Agents can create agents. */
 const REFRESH_MS = 10_000
+
+/** The same, while an agent works, so its spinner stops soon after it ends. */
+const BUSY_REFRESH_MS = 3_000
 
 /** The agent id in the URL (`/c/<id>`), or `null`. */
 function idFromPath(): string | null {
@@ -54,6 +58,9 @@ export function App() {
   const [deleting, setDeleting] = React.useState<Agent | null>(null)
   const [secretsOpen, setSecretsOpen] = React.useState(false)
 
+  // True while any agent works. Then the list loads more often.
+  const busy = agents?.some((a) => isWorking(a.status)) ?? false
+
   React.useEffect(() => {
     let active = true
     function load(first: boolean) {
@@ -65,14 +72,30 @@ export function App() {
         })
     }
     load(true)
-    // Agents like the coordinator can create agents too, so load the
-    // list again from time to time.
-    const timer = window.setInterval(() => load(false), REFRESH_MS)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  React.useEffect(() => {
+    let active = true
+    // Agents like the coordinator can create agents and send them work,
+    // so load the list again from time to time. It has their status too.
+    const timer = window.setInterval(
+      () => {
+        listAgents()
+          .then((list) => active && setAgents(list))
+          .catch(() => {
+            // Keep the last list.
+          })
+      },
+      busy ? BUSY_REFRESH_MS : REFRESH_MS
+    )
     return () => {
       active = false
       window.clearInterval(timer)
     }
-  }, [])
+  }, [busy])
 
   // Show the agent in the URL. Without one, or when it is gone, show the
   // newest coordinator, or else the newest agent.
@@ -105,6 +128,16 @@ export function App() {
   function onChanged(agent: Agent) {
     setAgents((list) => list && replaceIn(list, agent))
     setCurrent((a) => (a?.id === agent.id ? agent : a))
+  }
+
+  // The chat stream has the live status of the open agent. Show it in the
+  // list right away, without waiting for the next load.
+  function onStatus(id: string, status: string) {
+    setAgents((list) =>
+      list?.map((a) =>
+        a.id === id && a.status !== status ? { ...a, status } : a
+      )
+    )
   }
 
   function onDeleted(agent: Agent) {
@@ -140,6 +173,7 @@ export function App() {
         key={selectedId ?? "none"}
         agent={selectedId === null ? null : current}
         onChange={onChanged}
+        onStatus={onStatus}
         onCreate={() => openCreate("coordinator")}
       />
     )
