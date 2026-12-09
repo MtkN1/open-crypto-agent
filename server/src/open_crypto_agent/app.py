@@ -35,6 +35,13 @@ from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_r
 from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
+from open_crypto_agent.onboarding import (
+    DEFAULT_LANGUAGE,
+    clean_language,
+    language_from_header,
+    needs_onboarding,
+    onboarding_message,
+)
 from open_crypto_agent.scheduler import Scheduler
 from open_crypto_agent.secrets_store import (
     KINDS,
@@ -260,6 +267,12 @@ class CreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     schedule: ScheduleIn | None = None
     """Leave it out for the default of the role."""
+    language: str | None = Field(default=None, max_length=35)
+    """The person's language, like ``ja`` or ``en-US`` (``navigator.language``).
+
+    Used only for onboarding. Leave it out to use the ``Accept-Language``
+    header.
+    """
 
 
 class UpdateIn(BaseModel):
@@ -319,7 +332,11 @@ async def list_agents(request: Request, role: str | None = None) -> list[AgentOu
 
 @app.post("/api/agents", status_code=201)
 async def create_agent(body: CreateIn, request: Request) -> AgentOut:
-    """Create an agent with a role, a harness, a name, and maybe a model and effort."""
+    """Create an agent with a role, a harness, a name, and maybe a model and effort.
+
+    A coordinator created before the workspace has a policy starts the
+    onboarding chat on its own (see ``onboarding.py``).
+    """
     schedule = None
     if body.schedule is not None:
         default = default_schedule(body.role)
@@ -329,9 +346,24 @@ async def create_agent(body: CreateIn, request: Request) -> AgentOut:
             else body.schedule.enabled,
             every=body.schedule.every_minutes or default.every,
         )
-    info = await _service(request).create(
+    service = _service(request)
+    info = await service.create(
         body.role, body.harness, body.model, body.name, body.effort, schedule=schedule
     )
+    workspace = getattr(request.app.state, "workspace", None)
+    if (
+        info.role == "coordinator"
+        and workspace is not None
+        and needs_onboarding(workspace)
+    ):
+        language = (
+            clean_language(body.language)
+            or language_from_header(request.headers.get("accept-language"))
+            or DEFAULT_LANGUAGE
+        )
+        await service.send(info.id, onboarding_message(language))
+        # Show the agent as busy right away, so the chat waits for its answer.
+        info = await service.get(info.id)
     return _agent_out(info)
 
 

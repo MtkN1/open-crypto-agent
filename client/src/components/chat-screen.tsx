@@ -135,7 +135,7 @@ export function ChatScreen({
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
               {!ready && <NoCoordinator onCreate={onCreate} />}
-              {ready && messages.length === 0 && !draft && (
+              {ready && messages.length === 0 && !draft && !running && (
                 <p className="m-auto text-sm text-muted-foreground">
                   Say hello to the agent.
                 </p>

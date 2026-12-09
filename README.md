@@ -308,6 +308,22 @@ in the app. To change the limit, start the app with
 The MCP server only takes requests for `127.0.0.1` or `localhost`, so it
 does not work from other machines, even with `--host 0.0.0.0`.
 
+### Onboarding
+
+When you create a coordinator and the workspace has no
+`knowledge/policy.md` yet, the app treats you as new. It sends the
+coordinator a first message that starts with `[Onboarding]`, and the
+coordinator starts the chat on its own: it asks if you have a strategy,
+what venues, money, and risk you want, asks you to save your keys in
+Secrets, and ends by creating a research agent or a worker. The
+coordinator's [`AGENTS.md`](agents/coordinator/AGENTS.md) says what it
+asks, under "First run".
+
+The onboarding is in your language. The web client sends the browser's
+language (`navigator.language`) as `language`. Without it, the app uses the
+first language of the `Accept-Language` header, and then English. The chat
+does not show the `[Onboarding]` message.
+
 ### API
 
 | Method | Path | What it does |
@@ -315,7 +331,7 @@ does not work from other machines, even with `--host 0.0.0.0`.
 | `GET` | `/api/harnesses` | Harnesses you can pick, with their status on the host |
 | `GET` | `/api/harnesses/{harness}/models` | Models for a harness. Empty if the harness cannot list them |
 | `GET` | `/api/agents` | All agents, newest first. `?role=worker` keeps one role. `model` is always `null` here |
-| `POST` | `/api/agents` | Create one: `{"role": "...", "harness": "...", "name": "...", "model": "...", "effort": "...", "schedule": {"enabled": true, "every_minutes": 30}}`. `model`, `effort`, and `schedule` (and each of its fields) are optional. Without them, the agent gets the default of its role |
+| `POST` | `/api/agents` | Create one: `{"role": "...", "harness": "...", "name": "...", "model": "...", "effort": "...", "schedule": {"enabled": true, "every_minutes": 30}}`. `model`, `effort`, `schedule` (and each of its fields), and `language` are optional. Without them, the agent gets the default of its role. `language` is the person's language, like `"ja"` (see "Onboarding") |
 | `GET` | `/api/agents/{id}` | One agent, with its model |
 | `PATCH` | `/api/agents/{id}` | Rename, or change the model, the effort, or the schedule: send any of `{"name": "...", "model": "...", "effort": "...", "schedule": {"enabled": false, "every_minutes": 60}}`. `null` for `model` or `effort` uses the harness default. Send only the schedule fields that change |
 | `DELETE` | `/api/agents/{id}` | Delete it and its chat for good. Returns `204` |
