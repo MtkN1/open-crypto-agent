@@ -14,6 +14,7 @@ from open_crypto_agent.mcp_tools import (
     check_can_create,
     mcp_url,
     pick_harness,
+    tools_version,
 )
 from test_app import FakeAgents, info
 
@@ -225,3 +226,16 @@ def test_other_hosts_are_refused() -> None:
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
         response = client.post("/mcp/", json=body, headers=HEADERS)
     assert response.status_code == HTTPStatus.MISDIRECTED_REQUEST
+
+
+async def test_tools_version_changes_with_the_tools() -> None:
+    mcp = build_mcp(Agents, Limits())
+    version = await tools_version(mcp)
+    assert await tools_version(build_mcp(Agents, Limits())) == version
+
+    @mcp.tool()
+    async def ping() -> str:
+        """Answer pong."""
+        return "pong"
+
+    assert await tools_version(mcp) != version

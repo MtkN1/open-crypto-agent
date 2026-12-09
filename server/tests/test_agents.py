@@ -126,6 +126,23 @@ def test_bundle_adds_the_operations_rules_after_the_workspace_rules(
     )
 
 
+def test_bundle_puts_the_mcp_version_in_the_url(tmp_path: Path) -> None:
+    agents_dir = make_agents_dir(tmp_path)
+    url = "http://127.0.0.1:8000/mcp/"
+    files = read_bundle(
+        bundle_agent(
+            agents_dir / "research",
+            "research",
+            "codex",
+            mcp_url=url,
+            mcp_version="abc123",
+        )
+    )
+    assert files["config.yaml"].endswith(
+        "    url: http://127.0.0.1:8000/mcp/?v=abc123\n"
+    )
+
+
 def test_bundle_rejects_an_os_env_in_config(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text(
         "name: coordinator\nos_env:\n  type: caller_process\n"
@@ -596,6 +613,32 @@ async def test_only_some_roles_get_the_mcp_server(tmp_path: Path) -> None:
             await agents.create(role, "claude-native", None, role)
     has_mcp = ["open_crypto_agent" in f["config.yaml"] for f in fake.installed]
     assert has_mcp == [True, True, False]
+
+
+async def test_update_installed_installs_each_role_and_harness_once(
+    tmp_path: Path,
+) -> None:
+    fake = FakeOmnigent(
+        [
+            session_row("c1", COORDINATOR_LABELS),
+            session_row("c2", COORDINATOR_LABELS),
+            session_row("w1", WORKER_LABELS),
+            session_row("other", {}),
+            session_row("old", {"oca.role": "research"}, archived=True),
+        ]
+    )
+    url = "http://127.0.0.1:8000/mcp/"
+    agents, client = make_agents(fake, make_agents_dir(tmp_path), url)
+    async with client:
+        names = await agents.update_installed()
+    assert names == ["coordinator-claude-native", "worker-codex"]
+    configs = [files["config.yaml"] for files in fake.installed]
+    assert [c.split("\n")[1] for c in configs] == [
+        "name: coordinator-claude-native",
+        "name: worker-codex",
+    ]
+    assert ["open_crypto_agent" in c for c in configs] == [True, False]
+    assert fake.created == []
 
 
 async def test_create_rejects_an_unknown_harness(tmp_path: Path) -> None:
