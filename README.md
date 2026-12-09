@@ -162,14 +162,16 @@ other machines (read the warning above first).
 
 The app does not create anything when it starts. The web client:
 
-1. lists the coordinators (`GET /api/agents?role=coordinator`). With none, the chat
-   screen still shows, but the input is turned off and a "New coordinator"
-   button is shown.
-2. on "New coordinator", shows the harnesses (`GET /api/harnesses`) and
-   their models (`GET /api/harnesses/{harness}/models`), and lets the
-   person pick a harness, a model, a reasoning effort, and a name.
-3. creates the coordinator with `POST /api/agents`.
-4. then chats with it. The URL has the coordinator id (`/c/<id>`).
+1. lists all agents (`GET /api/agents`), in one sidebar section for each
+   role. It loads the list again every 10 seconds, because agents can
+   create agents too. With no agents, the chat screen still shows, but the
+   input is turned off and a "New coordinator" button is shown.
+2. on "New agent", shows the roles, the harnesses (`GET /api/harnesses`),
+   and their models (`GET /api/harnesses/{harness}/models`), and lets the
+   person pick a role, a harness, a model, a reasoning effort, and a name.
+   Without a coordinator, the role starts as coordinator.
+3. creates the agent with `POST /api/agents`.
+4. then chats with it. The URL has the agent id (`/c/<id>`).
 
 ### Agents and roles
 

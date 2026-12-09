@@ -35,14 +35,15 @@ import {
   listMessages,
   listModels,
   sendMessage,
-  updateCoordinator,
+  updateAgent,
   type ChatMessage,
-  type Coordinator,
+  type Agent,
   type Harness,
   type Model,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
+import { ROLE_INFO } from "@/lib/roles"
 
 const DEFAULT_MODEL = "__default__"
 
@@ -56,23 +57,23 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
 }
 
 /**
- * The chat pane. With no coordinator yet (`null`), it shows the same layout
- * with the input turned off, and asks the user to create the coordinator.
+ * The chat pane. With no agent yet (`null`), it shows the same layout
+ * with the input turned off, and asks the user to create a coordinator.
  */
 export function ChatScreen({
-  coordinator,
+  agent,
   onChange,
   onCreate,
 }: {
-  coordinator: Coordinator | null
-  onChange: (coordinator: Coordinator) => void
+  agent: Agent | null
+  onChange: (agent: Agent) => void
   onCreate: () => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
-  const [status, setStatus] = React.useState(coordinator?.status ?? "")
+  const [status, setStatus] = React.useState(agent?.status ?? "")
   const [error, setError] = React.useState<string | null>(null)
-  const id = coordinator?.id ?? null
+  const id = agent?.id ?? null
   const ready = id !== null
 
   React.useEffect(() => {
@@ -126,7 +127,7 @@ export function ChatScreen({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header coordinator={coordinator} status={status} onChange={onChange} />
+      <Header agent={agent} status={status} onChange={onChange} />
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport>
@@ -134,7 +135,7 @@ export function ChatScreen({
               {!ready && <NoCoordinator onCreate={onCreate} />}
               {ready && messages.length === 0 && !draft && (
                 <p className="m-auto text-sm text-muted-foreground">
-                  Say hello to the coordinator.
+                  Say hello to the agent.
                 </p>
               )}
               {messages.map((message) => (
@@ -175,7 +176,15 @@ export function ChatScreen({
       </MessageScrollerProvider>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
         {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
-        <PromptInput onSend={send} disabled={!ready} />
+        <PromptInput
+          onSend={send}
+          disabled={!ready}
+          placeholder={
+            agent
+              ? `Message the ${ROLE_INFO[agent.role].label.toLowerCase()}...`
+              : "Create a coordinator to start chatting"
+          }
+        />
       </div>
     </div>
   )
@@ -186,8 +195,8 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
       <h2 className="text-lg font-medium">No coordinators yet</h2>
       <p className="text-sm text-muted-foreground">
-        A coordinator is a main agent you chat with. Create one to start
-        chatting. You can have many, each on its own harness.
+        A agent is a main agent you chat with. Create one to start chatting. You
+        can have many, each on its own harness.
       </p>
       <Button onClick={onCreate}>
         <PlusIcon />
@@ -198,15 +207,15 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
 }
 
 function Header({
-  coordinator,
+  agent,
   status,
   onChange,
 }: {
-  coordinator: Coordinator | null
+  agent: Agent | null
   status: string
-  onChange: (coordinator: Coordinator) => void
+  onChange: (agent: Agent) => void
 }) {
-  if (!coordinator) {
+  if (!agent) {
     return (
       <header className="flex h-12 items-center gap-3 border-b px-4">
         <h1 className="font-medium">Coordinator</h1>
@@ -214,49 +223,41 @@ function Header({
       </header>
     )
   }
-  return (
-    <CoordinatorHeader
-      coordinator={coordinator}
-      status={status}
-      onChange={onChange}
-    />
-  )
+  return <AgentHeader agent={agent} status={status} onChange={onChange} />
 }
 
-function CoordinatorHeader({
-  coordinator,
+function AgentHeader({
+  agent,
   status,
   onChange,
 }: {
-  coordinator: Coordinator
+  agent: Agent
   status: string
-  onChange: (coordinator: Coordinator) => void
+  onChange: (agent: Agent) => void
 }) {
   const [models, setModels] = React.useState<Model[]>([])
   const [harness, setHarness] = React.useState<Harness>()
 
   React.useEffect(() => {
-    if (!coordinator.harness) return
-    listModels(coordinator.harness)
+    if (!agent.harness) return
+    listModels(agent.harness)
       .then(setModels)
       .catch(() => setModels([]))
     // The harness list has the efforts for harnesses that list no models.
     listHarnesses()
-      .then((list) =>
-        setHarness(list.find((h) => h.id === coordinator.harness))
-      )
+      .then((list) => setHarness(list.find((h) => h.id === agent.harness)))
       .catch(() => setHarness(undefined))
-  }, [coordinator.harness])
+  }, [agent.harness])
 
-  const current = coordinator.model ?? DEFAULT_MODEL
+  const current = agent.model ?? DEFAULT_MODEL
   // Keep the current model in the list even if the host does not list it.
   const options =
     current === DEFAULT_MODEL || models.some((m) => m.id === current)
       ? models
       : [{ id: current, name: current, default: false, efforts: [] }, ...models]
 
-  const currentEffort = coordinator.effort ?? DEFAULT_EFFORT
-  const listed = effortOptions(harness, models, coordinator.model)
+  const currentEffort = agent.effort ?? DEFAULT_EFFORT
+  const listed = effortOptions(harness, models, agent.model)
   // The same for the effort.
   const efforts =
     currentEffort === DEFAULT_EFFORT || listed.includes(currentEffort)
@@ -265,7 +266,7 @@ function CoordinatorHeader({
 
   async function change(value: string) {
     onChange(
-      await updateCoordinator(coordinator.id, {
+      await updateAgent(agent.id, {
         model: value === DEFAULT_MODEL ? null : value,
       })
     )
@@ -273,7 +274,7 @@ function CoordinatorHeader({
 
   async function changeEffort(value: string) {
     onChange(
-      await updateCoordinator(coordinator.id, {
+      await updateAgent(agent.id, {
         effort: value === DEFAULT_EFFORT ? null : value,
       })
     )
@@ -281,11 +282,14 @@ function CoordinatorHeader({
 
   return (
     <header className="flex h-12 items-center gap-3 border-b px-4">
-      <h1 className="truncate font-medium">{coordinator.name}</h1>
-      {coordinator.harness && (
+      <h1 className="truncate font-medium">{agent.name}</h1>
+      <span className="text-sm text-muted-foreground">
+        {ROLE_INFO[agent.role].label}
+      </span>
+      {agent.harness && (
         <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <HarnessIcon id={coordinator.harness} className="size-4" />
-          {harnessInfo(coordinator.harness).label}
+          <HarnessIcon id={agent.harness} className="size-4" />
+          {harnessInfo(agent.harness).label}
         </span>
       )}
       <span className="text-xs text-muted-foreground">{status}</span>
@@ -369,9 +373,11 @@ function ChatItem({
 function PromptInput({
   onSend,
   disabled = false,
+  placeholder,
 }: {
   onSend: (text: string) => Promise<void>
   disabled?: boolean
+  placeholder: string
 }) {
   const [text, setText] = React.useState("")
   const [sending, setSending] = React.useState(false)
@@ -411,11 +417,7 @@ function PromptInput({
               formRef.current?.requestSubmit()
             }
           }}
-          placeholder={
-            disabled
-              ? "Create a coordinator to start chatting"
-              : "Message the coordinator..."
-          }
+          placeholder={placeholder}
           aria-label="Message"
         />
         <InputGroupAddon align="block-end">

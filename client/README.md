@@ -49,12 +49,12 @@ pnpm build          # type check and build into client/dist/
 
 ```
 client/src/
-  App.tsx                                The layout, the coordinator list, and /c/<id> URLs
+  App.tsx                                The layout, the agent list, and /c/<id> URLs
   lib/api.ts                             Calls to the FastAPI app
   lib/harnesses.ts                       Harness names, logos, and order
-  components/app-sidebar.tsx             The left pane: coordinators, rename, delete
-  components/chat-screen.tsx             Chat with the coordinator. Turned off until it exists
-  components/create-coordinator-dialog.tsx  Pick a harness, model, and name, create a coordinator
-  components/coordinator-dialogs.tsx     Rename and delete dialogs
+  components/app-sidebar.tsx             The left pane: agents by role, rename, delete
+  components/chat-screen.tsx             Chat with an agent. Turned off until one exists
+  components/create-agent-dialog.tsx     Pick a role, harness, model, and name, create an agent
+  components/agent-dialogs.tsx           Rename and delete dialogs
   components/ui/                         shadcn/ui components
 ```

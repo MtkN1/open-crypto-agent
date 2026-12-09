@@ -9,13 +9,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
-import type { Coordinator } from "@/lib/api"
+import type { Agent, Role } from "@/lib/api"
 import { harnessInfo } from "@/lib/harnesses"
+import { ROLE_INFO, ROLES } from "@/lib/roles"
 import { cn } from "@/lib/utils"
 
-/** The left pane. `coordinators` is `undefined` while it loads. */
+/**
+ * The left pane: one section for each role. `agents` is `undefined` while
+ * it loads.
+ */
 export function AppSidebar({
-  coordinators,
+  agents,
   selectedId,
   failed = false,
   onSelect,
@@ -23,14 +27,17 @@ export function AppSidebar({
   onRename,
   onDelete,
 }: {
-  coordinators: Coordinator[] | undefined
+  agents: Agent[] | undefined
   selectedId: string | null
   failed?: boolean
-  onSelect: (coordinator: Coordinator) => void
-  onCreate: () => void
-  onRename: (coordinator: Coordinator) => void
-  onDelete: (coordinator: Coordinator) => void
+  onSelect: (agent: Agent) => void
+  onCreate: (role: Role) => void
+  onRename: (agent: Agent) => void
+  onDelete: (agent: Agent) => void
 }) {
+  // Without a coordinator, "New agent" starts with one, because the
+  // coordinator is where a person starts.
+  const hasCoordinator = agents?.some((a) => a.role === "coordinator")
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
       <div className="px-4 py-3 font-semibold">Open Crypto Agent</div>
@@ -38,54 +45,105 @@ export function AppSidebar({
         <Button
           variant="ghost"
           className="w-full justify-start"
-          onClick={onCreate}
+          onClick={() => onCreate(hasCoordinator ? "research" : "coordinator")}
           disabled={failed}
         >
           <PlusIcon />
-          New coordinator
+          New agent
         </Button>
       </div>
-      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-3 pb-2">
-        <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-          Coordinators
-        </p>
-        {coordinators === undefined && !failed && (
+      <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-3 pb-2">
+        {agents === undefined && !failed && (
           <div className="flex justify-center py-2">
             <Spinner />
           </div>
         )}
-        {coordinators?.length === 0 && (
-          <p className="px-2 py-1 text-sm text-muted-foreground">None yet</p>
-        )}
-        {coordinators?.map((coordinator) => (
-          <SidebarItem
-            key={coordinator.id}
-            coordinator={coordinator}
-            selected={coordinator.id === selectedId}
-            onSelect={onSelect}
-            onRename={onRename}
-            onDelete={onDelete}
-          />
-        ))}
+        {agents !== undefined &&
+          ROLES.map((role) => (
+            <SidebarSection
+              key={role}
+              role={role}
+              agents={agents.filter((a) => a.role === role)}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              onCreate={onCreate}
+              onRename={onRename}
+              onDelete={onDelete}
+            />
+          ))}
       </nav>
     </aside>
   )
 }
 
+function SidebarSection({
+  role,
+  agents,
+  selectedId,
+  onSelect,
+  onCreate,
+  onRename,
+  onDelete,
+}: {
+  role: Role
+  agents: Agent[]
+  selectedId: string | null
+  onSelect: (agent: Agent) => void
+  onCreate: (role: Role) => void
+  onRename: (agent: Agent) => void
+  onDelete: (agent: Agent) => void
+}) {
+  const info = ROLE_INFO[role]
+  return (
+    <section className="flex flex-col gap-0.5" aria-label={info.plural}>
+      <div className="group/section flex items-center">
+        <p
+          className="flex-1 px-2 py-1 text-xs font-medium text-muted-foreground"
+          title={info.note}
+        >
+          {info.plural}
+        </p>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="mr-0.5 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+          aria-label={`New ${info.label.toLowerCase()}`}
+          onClick={() => onCreate(role)}
+        >
+          <PlusIcon />
+        </Button>
+      </div>
+      {agents.length === 0 && (
+        <p className="px-2 py-1 text-sm text-muted-foreground">None yet</p>
+      )}
+      {agents.map((agent) => (
+        <SidebarItem
+          key={agent.id}
+          agent={agent}
+          selected={agent.id === selectedId}
+          onSelect={onSelect}
+          onRename={onRename}
+          onDelete={onDelete}
+        />
+      ))}
+    </section>
+  )
+}
+
 function SidebarItem({
-  coordinator,
+  agent,
   selected,
   onSelect,
   onRename,
   onDelete,
 }: {
-  coordinator: Coordinator
+  agent: Agent
   selected: boolean
-  onSelect: (coordinator: Coordinator) => void
-  onRename: (coordinator: Coordinator) => void
-  onDelete: (coordinator: Coordinator) => void
+  onSelect: (agent: Agent) => void
+  onRename: (agent: Agent) => void
+  onDelete: (agent: Agent) => void
 }) {
-  const harness = coordinator.harness
+  const harness = agent.harness
   return (
     <div
       className={cn(
@@ -94,7 +152,7 @@ function SidebarItem({
       )}
     >
       <a
-        href={`/c/${encodeURIComponent(coordinator.id)}`}
+        href={`/c/${encodeURIComponent(agent.id)}`}
         aria-current={selected ? "page" : undefined}
         title={harness ? harnessInfo(harness).label : undefined}
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2"
@@ -102,7 +160,7 @@ function SidebarItem({
           // Let the browser open a new tab on Ctrl/Cmd+click.
           if (event.metaKey || event.ctrlKey || event.shiftKey) return
           event.preventDefault()
-          onSelect(coordinator)
+          onSelect(agent)
         }}
       >
         {harness ? (
@@ -110,7 +168,7 @@ function SidebarItem({
         ) : (
           <span className="size-4 shrink-0" />
         )}
-        <span className="truncate">{coordinator.name}</span>
+        <span className="truncate">{agent.name}</span>
       </a>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -118,19 +176,19 @@ function SidebarItem({
             variant="ghost"
             size="icon-sm"
             className="mr-0.5 shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-            aria-label={`Actions for ${coordinator.name}`}
+            aria-label={`Actions for ${agent.name}`}
           >
             <EllipsisIcon />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuItem onSelect={() => onRename(coordinator)}>
+          <DropdownMenuItem onSelect={() => onRename(agent)}>
             <PencilIcon />
             Rename
           </DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"
-            onSelect={() => onDelete(coordinator)}
+            onSelect={() => onDelete(agent)}
           >
             <Trash2Icon />
             Delete

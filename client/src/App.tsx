@@ -2,15 +2,18 @@ import * as React from "react"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { ChatScreen } from "@/components/chat-screen"
-import { CreateCoordinatorDialog } from "@/components/create-coordinator-dialog"
 import {
-  DeleteCoordinatorDialog,
-  RenameCoordinatorDialog,
-} from "@/components/coordinator-dialogs"
+  DeleteAgentDialog,
+  RenameAgentDialog,
+} from "@/components/agent-dialogs"
+import { CreateAgentDialog } from "@/components/create-agent-dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { getCoordinator, listCoordinators, type Coordinator } from "@/lib/api"
+import { getAgent, listAgents, type Agent, type Role } from "@/lib/api"
 
-/** The coordinator id in the URL (`/c/<id>`), or `null`. */
+/** How often to load the list again, in ms. Agents can create agents. */
+const REFRESH_MS = 10_000
+
+/** The agent id in the URL (`/c/<id>`), or `null`. */
 function idFromPath(): string | null {
   const match = /^\/c\/([^/]+)/.exec(window.location.pathname)
   return match ? decodeURIComponent(match[1]) : null
@@ -32,63 +35,85 @@ function useSelectedId(): [string | null, (id: string | null) => void] {
   return [id, select]
 }
 
-/** Put `coordinator` in the list, in place of the one with the same id. */
-function replaceIn(list: Coordinator[], coordinator: Coordinator) {
-  return list.map((c) => (c.id === coordinator.id ? coordinator : c))
+/** Put `agent` in the list, in place of the one with the same id. */
+function replaceIn(list: Agent[], agent: Agent) {
+  return list.map((a) => (a.id === agent.id ? agent : a))
 }
 
 export function App() {
   // `undefined` while loading.
-  const [coordinators, setCoordinators] = React.useState<Coordinator[]>()
+  const [agents, setAgents] = React.useState<Agent[]>()
   const [loadError, setLoadError] = React.useState<string | null>(null)
   const [urlId, select] = useSelectedId()
-  // The selected coordinator with its model. The list does not have it.
-  const [current, setCurrent] = React.useState<Coordinator | null>(null)
+  // The selected agent with its model. The list does not have it.
+  const [current, setCurrent] = React.useState<Agent | null>(null)
   const [creating, setCreating] = React.useState(false)
-  const [renaming, setRenaming] = React.useState<Coordinator | null>(null)
-  const [deleting, setDeleting] = React.useState<Coordinator | null>(null)
+  const [createRole, setCreateRole] = React.useState<Role>("coordinator")
+  const [renaming, setRenaming] = React.useState<Agent | null>(null)
+  const [deleting, setDeleting] = React.useState<Agent | null>(null)
 
   React.useEffect(() => {
-    listCoordinators()
-      .then(setCoordinators)
-      .catch((e: Error) => setLoadError(e.message))
+    let active = true
+    function load(first: boolean) {
+      listAgents()
+        .then((list) => active && setAgents(list))
+        .catch((e: Error) => {
+          // Keep the last list if a later load fails.
+          if (active && first) setLoadError(e.message)
+        })
+    }
+    load(true)
+    // Agents like the coordinator can create agents too, so load the
+    // list again from time to time.
+    const timer = window.setInterval(() => load(false), REFRESH_MS)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
   }, [])
 
-  // Show the coordinator in the URL. Without one, or when it is gone,
-  // show the newest one.
+  // Show the agent in the URL. Without one, or when it is gone, show the
+  // newest coordinator, or else the newest agent.
   const selectedId =
-    coordinators?.find((c) => c.id === urlId)?.id ??
-    coordinators?.[0]?.id ??
+    agents?.find((a) => a.id === urlId)?.id ??
+    agents?.find((a) => a.role === "coordinator")?.id ??
+    agents?.[0]?.id ??
     null
 
   React.useEffect(() => {
     if (selectedId === null) return
     let active = true
-    getCoordinator(selectedId)
-      .then((coordinator) => active && setCurrent(coordinator))
+    getAgent(selectedId)
+      .then((agent) => active && setCurrent(agent))
       .catch((e: Error) => active && setLoadError(e.message))
     return () => {
       active = false
     }
   }, [selectedId])
 
-  function onCreated(coordinator: Coordinator) {
-    setCoordinators((list) => [coordinator, ...(list ?? [])])
-    setCurrent(coordinator)
-    select(coordinator.id)
+  function onCreated(agent: Agent) {
+    setAgents((list) => [
+      agent,
+      ...(list ?? []).filter((a) => a.id !== agent.id),
+    ])
+    setCurrent(agent)
+    select(agent.id)
   }
 
-  function onChanged(coordinator: Coordinator) {
-    setCoordinators((list) => list && replaceIn(list, coordinator))
-    setCurrent((c) => (c?.id === coordinator.id ? coordinator : c))
+  function onChanged(agent: Agent) {
+    setAgents((list) => list && replaceIn(list, agent))
+    setCurrent((a) => (a?.id === agent.id ? agent : a))
   }
 
-  function onDeleted(coordinator: Coordinator) {
-    setCoordinators((list) => list?.filter((c) => c.id !== coordinator.id))
-    if (coordinator.id === selectedId) select(null)
+  function onDeleted(agent: Agent) {
+    setAgents((list) => list?.filter((a) => a.id !== agent.id))
+    if (agent.id === selectedId) select(null)
   }
 
-  const openCreate = () => setCreating(true)
+  function openCreate(role: Role) {
+    setCreateRole(role)
+    setCreating(true)
+  }
 
   let main: React.ReactNode
   if (loadError) {
@@ -98,7 +123,7 @@ export function App() {
       </div>
     )
   } else if (
-    coordinators === undefined ||
+    agents === undefined ||
     (selectedId !== null && current?.id !== selectedId)
   ) {
     main = (
@@ -109,11 +134,11 @@ export function App() {
   } else {
     main = (
       <ChatScreen
-        // A new chat screen (and stream) for each coordinator.
+        // A new chat screen (and stream) for each agent.
         key={selectedId ?? "none"}
-        coordinator={selectedId === null ? null : current}
+        agent={selectedId === null ? null : current}
         onChange={onChanged}
-        onCreate={openCreate}
+        onCreate={() => openCreate("coordinator")}
       />
     )
   }
@@ -121,28 +146,29 @@ export function App() {
   return (
     <div className="flex h-svh">
       <AppSidebar
-        coordinators={coordinators}
+        agents={agents}
         selectedId={selectedId}
         failed={loadError !== null}
-        onSelect={(coordinator) => select(coordinator.id)}
+        onSelect={(agent) => select(agent.id)}
         onCreate={openCreate}
         onRename={setRenaming}
         onDelete={setDeleting}
       />
       <main className="flex min-w-0 flex-1 flex-col">{main}</main>
-      <CreateCoordinatorDialog
+      <CreateAgentDialog
         open={creating}
+        initialRole={createRole}
         onOpenChange={setCreating}
         onCreated={onCreated}
-        takenNames={coordinators?.map((c) => c.name) ?? []}
+        takenNames={agents?.map((a) => a.name) ?? []}
       />
-      <RenameCoordinatorDialog
-        coordinator={renaming}
+      <RenameAgentDialog
+        agent={renaming}
         onClose={() => setRenaming(null)}
         onRenamed={onChanged}
       />
-      <DeleteCoordinatorDialog
-        coordinator={deleting}
+      <DeleteAgentDialog
+        agent={deleting}
         onClose={() => setDeleting(null)}
         onDeleted={onDeleted}
       />
