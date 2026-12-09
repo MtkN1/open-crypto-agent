@@ -7,9 +7,12 @@ import pytest
 from open_crypto_agent import __main__ as app_main
 from open_crypto_agent import launch
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
+from typer.testing import CliRunner
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+runner = CliRunner()
 
 
 def test_resolve_workspace_returns_absolute_folder(tmp_path: Path) -> None:
@@ -57,20 +60,23 @@ def test_stop_commands_stop_everything() -> None:
     ]
 
 
-def test_launch_start_fails_on_missing_workspace(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert launch.main(["start", str(tmp_path / "missing")]) == 1
-    assert "does not exist" in capsys.readouterr().err
+def test_launch_start_fails_on_missing_workspace(tmp_path: Path) -> None:
+    result = runner.invoke(launch.cli, ["start", str(tmp_path / "missing")])
+    assert result.exit_code == 1
+    assert "does not exist" in result.stderr
 
 
-def test_app_main_fails_on_missing_workspace(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert app_main.main(["--workspace", str(tmp_path / "missing")]) == 1
-    assert "does not exist" in capsys.readouterr().err
+def test_launch_needs_workspace() -> None:
+    result = runner.invoke(launch.cli, ["start"])
+    assert result.exit_code == 2  # noqa: PLR2004
+
+
+def test_app_main_fails_on_missing_workspace(tmp_path: Path) -> None:
+    result = runner.invoke(app_main.cli, ["--workspace", str(tmp_path / "missing")])
+    assert result.exit_code == 1
+    assert "does not exist" in result.stderr
 
 
 def test_app_main_needs_workspace() -> None:
-    with pytest.raises(SystemExit):
-        app_main.parse_args([])
+    result = runner.invoke(app_main.cli, [])
+    assert result.exit_code == 2  # noqa: PLR2004

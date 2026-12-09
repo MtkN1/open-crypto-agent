@@ -9,11 +9,13 @@ workspace, so this module starts it as a separate pitchfork daemon with the
 folder on its command line.
 """
 
-import argparse
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Annotated
+
+import typer
 
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 
@@ -74,26 +76,37 @@ def run(commands: list[list[str]]) -> None:
             raise LaunchError(msg)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m open_crypto_agent.launch")
-    commands = parser.add_subparsers(dest="command", required=True)
-    start = commands.add_parser("start", help="Start everything.")
-    start.add_argument("workspace", help="The folder where all agents work.")
-    commands.add_parser("stop", help="Stop everything.")
-    args = parser.parse_args(argv)
+cli = typer.Typer(
+    help="Start and stop Open Crypto Agent.",
+    add_completion=False,
+    no_args_is_help=True,
+)
+
+
+@cli.command()
+def start(
+    workspace: Annotated[str, typer.Argument(help="The folder where all agents work.")],
+) -> None:
+    """Start everything."""
     try:
-        if args.command == "start":
-            workspace = resolve_workspace(args.workspace)
-            run(start_commands(pitchfork(), workspace))
-            print(f"Workspace: {workspace}")  # noqa: T201
-            print("Open http://localhost:5173")  # noqa: T201
-        else:
-            run(stop_commands(pitchfork()))
+        folder = resolve_workspace(workspace)
+        run(start_commands(pitchfork(), folder))
     except (WorkspaceError, LaunchError) as error:
-        print(f"error: {error}", file=sys.stderr)  # noqa: T201
-        return 1
-    return 0
+        typer.echo(f"error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Workspace: {folder}")
+    typer.echo("Open http://localhost:5173")
+
+
+@cli.command()
+def stop() -> None:
+    """Stop everything."""
+    try:
+        run(stop_commands(pitchfork()))
+    except LaunchError as error:
+        typer.echo(f"error: {error}", err=True)
+        raise typer.Exit(1) from error
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    cli()
