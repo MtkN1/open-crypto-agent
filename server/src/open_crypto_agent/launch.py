@@ -3,10 +3,10 @@
 ``mise run start``, ``mise run dev``, and ``mise run stop`` call this
 module. It works the same on Windows, macOS, and Linux.
 
-``pitchfork.toml`` has the daemons that do not need the workspace: the
-Omnigent server, the Omnigent host, and the Vite dev server (``web``, only
-for ``dev``). The app needs the workspace, so this module starts it as a
-separate pitchfork daemon with the folder on its command line.
+``pitchfork.toml`` has the Omnigent server and the Omnigent host. This
+module starts two more daemons with ``pitchfork run``, because their command
+lines depend on the options: the app (``app``, with the workspace) and, for
+``dev``, the Vite dev server (``web``, with the host).
 """
 
 import shutil
@@ -27,7 +27,7 @@ WEB_DAEMON = "web"
 APP_DAEMON = "app"
 APP_PORT = 8000
 DEFAULT_HOST = "127.0.0.1"
-WEB_URL = "http://localhost:5173"
+WEB_PORT = 5173
 
 
 class LaunchError(Exception):
@@ -35,26 +35,40 @@ class LaunchError(Exception):
 
 
 def pitchfork() -> str:
-    path = shutil.which("pitchfork")
-    if path is None:
-        msg = "pitchfork is not installed. Run `mise install` first"
-        raise LaunchError(msg)
-    return path
+    return tool("pitchfork")
 
 
-def ready_url(host: str) -> str:
-    """Return the URL that answers once the app listens on ``host``."""
+def ready_url(host: str, port: int, path: str = "/") -> str:
+    """Return the URL that answers once a server listens on ``host``."""
     if host in {"0.0.0.0", "::"}:  # noqa: S104
         host = "127.0.0.1"
     if ":" in host:
         host = f"[{host}]"
-    return f"http://{host}:{APP_PORT}/openapi.json"
+    return f"http://{host}:{port}{path}"
+
+
+def tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        msg = f"{name} is not installed. Run `mise install` first"
+        raise LaunchError(msg)
+    return path
 
 
 def start_commands(
-    pitchfork_bin: str, workspace: Path, *, host: str, dev: bool
+    pitchfork_bin: str,
+    workspace: Path,
+    *,
+    host: str,
+    node_bin: str | None = None,
 ) -> list[list[str]]:
-    """Return the pitchfork commands that start everything, in order."""
+    """Return the pitchfork commands that start everything, in order.
+
+    Without ``node_bin``, the app serves the built web client and listens on
+    ``host``. With ``node_bin`` (dev), the Vite dev server listens on
+    ``host`` and the app stays on 127.0.0.1, because only Vite talks to it.
+    """
+    app_host = DEFAULT_HOST if node_bin else host
     app_command = [
         sys.executable,
         "-m",
@@ -62,24 +76,49 @@ def start_commands(
         "--workspace",
         str(workspace),
         "--host",
-        host,
+        app_host,
         "--port",
         str(APP_PORT),
     ]
-    daemons = [*OMNIGENT_DAEMONS, WEB_DAEMON] if dev else OMNIGENT_DAEMONS
-    return [
-        [pitchfork_bin, "start", *daemons],
+    commands = [
+        [pitchfork_bin, "start", *OMNIGENT_DAEMONS],
         [
             pitchfork_bin,
             "run",
             APP_DAEMON,
             "--force",
             "--http",
-            ready_url(host),
+            ready_url(app_host, APP_PORT, "/openapi.json"),
             "--",
             *app_command,
         ],
     ]
+    if node_bin:
+        # Run Vite with node directly, not through pnpm, so the daemon does
+        # not depend on the PATH of the pitchfork supervisor.
+        vite = REPO_ROOT / "node_modules" / "vite" / "bin" / "vite.js"
+        web_command = [
+            node_bin,
+            str(vite),
+            "--host",
+            host,
+            "--port",
+            str(WEB_PORT),
+            "--strictPort",
+        ]
+        commands.append(
+            [
+                pitchfork_bin,
+                "run",
+                WEB_DAEMON,
+                "--force",
+                "--http",
+                ready_url(host, WEB_PORT),
+                "--",
+                *web_command,
+            ]
+        )
+    return commands
 
 
 def stop_commands(pitchfork_bin: str) -> list[list[str]]:
@@ -106,7 +145,7 @@ WorkspaceArg = Annotated[str, typer.Argument(help="The folder where all agents w
 HostOption = Annotated[
     str,
     typer.Option(
-        help="The address the app listens on. Use 0.0.0.0 to open it to other "
+        help="The address to listen on. Use 0.0.0.0 to open it to other "
         "machines. The app has no login, so do this only on a network you trust."
     ),
 ]
@@ -115,12 +154,13 @@ HostOption = Annotated[
 def _start(workspace: str, *, host: str, dev: bool) -> None:
     try:
         folder = resolve_workspace(workspace)
-        run(start_commands(pitchfork(), folder, host=host, dev=dev))
+        node_bin = tool("node") if dev else None
+        run(start_commands(pitchfork(), folder, host=host, node_bin=node_bin))
     except (WorkspaceError, LaunchError) as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
     typer.echo(f"Workspace: {folder}")
-    url = WEB_URL if dev else f"http://localhost:{APP_PORT}"
+    url = f"http://localhost:{WEB_PORT if dev else APP_PORT}"
     typer.echo(f"Open {url}")
 
 

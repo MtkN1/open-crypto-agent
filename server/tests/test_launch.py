@@ -42,7 +42,8 @@ def test_resolve_workspace_rejects_file(tmp_path: Path) -> None:
 
 
 def test_start_commands_pass_workspace_and_host_to_app(tmp_path: Path) -> None:
-    commands = launch.start_commands("pitchfork", tmp_path, host=ALL_HOSTS, dev=False)
+    commands = launch.start_commands("pitchfork", tmp_path, host=ALL_HOSTS)
+    assert len(commands) == 2  # noqa: PLR2004
     assert commands[0] == ["pitchfork", "start", "omnigent", "omnigent-host"]
     app = commands[1]
     assert app[:3] == ["pitchfork", "run", "app"]
@@ -60,9 +61,19 @@ def test_start_commands_pass_workspace_and_host_to_app(tmp_path: Path) -> None:
     ]
 
 
-def test_dev_starts_vite_too(tmp_path: Path) -> None:
-    commands = launch.start_commands("pitchfork", tmp_path, host="127.0.0.1", dev=True)
-    assert commands[0] == ["pitchfork", "start", "omnigent", "omnigent-host", "web"]
+def test_dev_starts_vite_on_host_and_keeps_app_local(tmp_path: Path) -> None:
+    commands = launch.start_commands(
+        "pitchfork", tmp_path, host=ALL_HOSTS, node_bin="/bin/node"
+    )
+    app = commands[1]
+    assert app[app.index("--host") + 1] == "127.0.0.1"
+    web = commands[2]
+    assert web[:3] == ["pitchfork", "run", "web"]
+    assert "http://127.0.0.1:5173/" in web
+    vite = web[web.index("--") + 1 :]
+    assert vite[0] == "/bin/node"
+    assert vite[1].endswith("vite.js")
+    assert vite[2:] == ["--host", ALL_HOSTS, "--port", "5173", "--strictPort"]
 
 
 @pytest.mark.parametrize(
@@ -75,7 +86,7 @@ def test_dev_starts_vite_too(tmp_path: Path) -> None:
     ],
 )
 def test_ready_url(host: str, url: str) -> None:
-    assert launch.ready_url(host) == url
+    assert launch.ready_url(host, 8000, "/openapi.json") == url
 
 
 def test_stop_commands_stop_everything() -> None:
