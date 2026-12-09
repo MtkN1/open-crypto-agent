@@ -1,14 +1,13 @@
 """The FastAPI app."""
 
 import json
-import os
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from omnigent_client import OmnigentClient
 from pydantic import BaseModel, Field
 
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
 DEFAULT_OMNIGENT_URL = "http://127.0.0.1:6767"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_AGENT_DIR = REPO_ROOT / "agents" / "coordinator"
+CLIENT_DIST = REPO_ROOT / "client" / "dist"
 
 
 class CoordinatorService(Protocol):
@@ -57,18 +57,26 @@ class CoordinatorService(Protocol):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Connect to Omnigent, unless a test already set the coordinators."""
+    """Connect to Omnigent, unless a test already set the coordinators.
+
+    The workspace comes from ``app.state.workspace``. ``python -m
+    open_crypto_agent --workspace <folder>`` sets it before the app starts.
+    """
     if getattr(app.state, "coordinators", None) is not None:
         yield
         return
-    url = os.environ.get("OCA_OMNIGENT_URL", DEFAULT_OMNIGENT_URL)
-    agent_dir = Path(
-        os.environ.get("OCA_COORDINATOR_AGENT_DIR", str(DEFAULT_AGENT_DIR))
-    )
-    workspace = os.environ.get("OCA_WORKSPACE", str(REPO_ROOT))
+    workspace = getattr(app.state, "workspace", None)
+    if workspace is None:
+        msg = (
+            "no workspace. Start the app with "
+            "`python -m open_crypto_agent --workspace <folder>`"
+        )
+        raise RuntimeError(msg)
+    url = DEFAULT_OMNIGENT_URL
+    agent_dir = DEFAULT_AGENT_DIR
     async with OmnigentClient(base_url=url) as client:
         coordinators = Coordinators(
-            client, base_url=url, agent_dir=agent_dir, workspace=workspace
+            client, base_url=url, agent_dir=agent_dir, workspace=str(workspace)
         )
         app.state.coordinators = coordinators
         try:
@@ -238,3 +246,23 @@ async def stream(coordinator_id: str, request: Request) -> StreamingResponse:
             yield _sse(event)
 
     return StreamingResponse(body(), media_type="text/event-stream")
+
+
+def serve_client(app: FastAPI, dist: Path) -> None:
+    """Serve the built web client in ``dist`` (from ``pnpm build``).
+
+    Add this after all API routes. A path that is a file in ``dist`` gets that
+    file. Any other path outside ``/api`` gets ``index.html``, so the client
+    can handle routes like ``/c/<id>``.
+    """
+    root = dist.resolve()
+    index = root / "index.html"
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def client(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404)
+        file = (root / path).resolve()
+        if path and file.is_file() and file.is_relative_to(root):
+            return FileResponse(file)
+        return FileResponse(index)

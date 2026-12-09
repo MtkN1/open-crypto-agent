@@ -9,6 +9,7 @@ dependencies = [
     "omnigent==0.24.0",
     "omnigent-client==0.24.0",
     "pydantic>=2.14.4",
+    "typer>=0.29.3",
 ]
 
 [build-system]

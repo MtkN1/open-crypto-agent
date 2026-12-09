@@ -38,43 +38,119 @@ The app talks to an [Omnigent](https://github.com/omnigent-ai/omnigent)
 server through `omnigent-client`. Both `omnigent` and `omnigent-client`
 are pinned to the same version, because Omnigent is still alpha.
 
-The app does not start the Omnigent server. Start it on its own before you
-run the app. For a quick local check:
-
-```sh
-uv run omnigent server   # listens on http://127.0.0.1:6767
-```
-
 ## Run the app
 
-The app is a chat bot. You create **coordinators**, then talk with each one
-in one long conversation. You can have many, each on its own harness.
+### The workspace
 
-1. Start Omnigent on this machine. This starts the Omnigent server and
-   a host that runs agents:
+The **workspace** is the folder where all agents do their work. Keep it
+apart from this repository, for example `~/crypto-agent`. You give the
+workspace each time you start the app. The app never creates it: if the
+folder does not exist, the app stops with an error.
 
-   ```sh
-   uv run omnigent start
-   ```
+### What you need
 
-   On Linux, the Claude Code harness (`claude-native`) also needs
-   [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) for
-   the Omnigent sandbox. Without it, the harness fails before Claude
-   starts. Install it with your package manager, for example
-   `sudo apt install bubblewrap`.
+- [Git](https://git-scm.com/downloads)
+- [mise](https://mise.jdx.dev/getting-started.html). It installs the other
+  tools (uv, Node.js, pnpm, and [pitchfork](https://pitchfork.jdx.dev/)).
+- On Linux only: [bubblewrap](https://github.com/containers/bubblewrap)
+  (`bwrap`). The Claude Code harness (`claude-native`) needs it for the
+  Omnigent sandbox. Without it, the harness fails before Claude starts.
+  Install it with your package manager, for example
+  `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
 
-2. Start the app:
+### Start and stop with mise
 
-   ```sh
-   uv run fastapi dev server/src/open_crypto_agent/app.py
-   ```
+```sh
+git clone https://github.com/MtkN1/open-crypto-agent
+cd open-crypto-agent
+mise trust
+mise install
+mkdir ~/crypto-agent            # once; skip if the folder already exists
+mise run start ~/crypto-agent   # start everything
+```
 
-3. Start the web client and open http://localhost:5173:
+Then open http://localhost:8000.
 
-   ```sh
-   pnpm install
-   pnpm dev
-   ```
+```sh
+mise run stop                   # stop everything
+pitchfork status app            # is the app running?
+pitchfork logs app              # app logs (also: omnigent, omnigent-host, web)
+```
+
+`mise run start` installs the Python and Node.js packages, builds the web
+client (`pnpm build`), then starts three pitchfork daemons:
+
+| Daemon | What it runs |
+| --- | --- |
+| `omnigent` | The Omnigent server on http://127.0.0.1:6767 |
+| `omnigent-host` | The Omnigent host that runs the agents |
+| `app` | The app and the built web client on http://127.0.0.1:8000, with your workspace |
+
+The Omnigent daemons are in `pitchfork.toml`. The app needs the workspace,
+so the task starts it with `pitchfork run`
+(see `server/src/open_crypto_agent/launch.py`).
+
+If you already started Omnigent with `omnigent start`, run
+`uv run omnigent stop` first. Otherwise port 6767 is already in use.
+
+### Open the app from another machine
+
+By default, the app listens only on this machine (`127.0.0.1`). To open it
+from another machine:
+
+```sh
+mise run start ~/crypto-agent --host 0.0.0.0
+```
+
+Then open `http://<this machine's address>:8000`.
+
+The app has no login. Anyone who can reach port 8000 can control your
+agents, and the agents can run commands in your workspace. Open it only on
+a network you trust. Omnigent always stays on `127.0.0.1`.
+
+### Develop the web client
+
+`mise run dev` is like `mise run start`, but it also starts the Vite dev
+server (the `web` daemon), so changes in `client/` show at once:
+
+```sh
+mise run dev ~/crypto-agent
+```
+
+Then open the URL that `mise run dev` prints. It is usually
+http://localhost:5173 (the Vite default port), but Vite takes the next free
+port, like 5174, when 5173 is in use. Vite sends `/api` calls to the app on
+port 8000. `mise run stop` stops this too.
+
+### Start by hand (without mise)
+
+Install [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22,
+and [pnpm](https://pnpm.io/installation). Then, in the repository root:
+
+```sh
+uv sync
+pnpm install
+pnpm build
+```
+
+Start each part in its own terminal:
+
+```sh
+uv run omnigent start                                           # Omnigent server and host
+uv run python -m open_crypto_agent --workspace ~/crypto-agent   # the app and web client
+```
+
+Then open http://localhost:8000. Add `--host 0.0.0.0` to open the app to
+other machines (read the warning above first).
+
+### Notes for each platform
+
+- **Windows:** pitchfork runs daemons with `cmd`. Some Omnigent harnesses
+  do not work on Windows.
+- **macOS:** Nothing extra.
+- **Linux:** Install bubblewrap (see above).
+
+### How the app works
 
 The app does not create anything when it starts. The web client:
 
@@ -96,13 +172,8 @@ version of its agent. Then the app creates a session labeled
 can rename it and change the model later. You cannot change the harness
 of a session. Deleting a coordinator deletes its Omnigent session for good.
 
-You can change these with environment variables:
-
-- `OCA_OMNIGENT_URL`: the Omnigent server. Default `http://127.0.0.1:6767`.
-- `OCA_COORDINATOR_AGENT_DIR`: the agent directory. Default
-  `agents/coordinator`.
-- `OCA_WORKSPACE`: the working directory for the agent. Default: the
-  repository root.
+Each coordinator session gets the workspace as its working directory. The
+session keeps the folder it got when you created it.
 
 ### API
 

@@ -1271,6 +1271,7 @@ dependencies = [
     { name = "omnigent" },
     { name = "omnigent-client" },
     { name = "pydantic" },
+    { name = "typer" },
 ]
 
 [package.dev-dependencies]
@@ -1288,6 +1289,7 @@ requires-dist = [
     { name = "omnigent", specifier = "==0.24.0" },
     { name = "omnigent-client", specifier = "==0.24.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "typer", specifier = ">=0.29.3" },
 ]
 
 [package.metadata.requires-dev]
