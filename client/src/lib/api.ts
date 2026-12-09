@@ -41,13 +41,36 @@ export type Agent = {
   status: string
   created_at: number
   schedule: Schedule
+  /** Only when you get one agent. `null` in the list. */
+  usage?: Usage | null
 }
 
+/** How much of the context window the agent uses, and what it cost. */
+export type Usage = {
+  context_tokens: number | null
+  context_window: number | null
+  cost_usd: number | null
+}
+
+/** One tool call. `output` is `null` until the tool is done. */
+export type ToolCall = {
+  name: string
+  /** The arguments, as the harness sent them (usually JSON). */
+  input: string
+  output: string | null
+}
+
+/**
+ * One item in the chat: a message (`user`, `assistant`, `error`), the
+ * agent's thinking (`reasoning`), or a tool call (`tool`, with `tool` set
+ * and the call id as `id`).
+ */
 export type ChatMessage = {
   id: string
-  role: "user" | "assistant" | "error"
+  role: "user" | "assistant" | "error" | "reasoning" | "tool"
   text: string
   created_at: number | null
+  tool?: ToolCall | null
 }
 
 export class ApiError extends Error {
@@ -151,10 +174,20 @@ export async function sendMessage(id: string, text: string): Promise<string> {
   return result.id
 }
 
+/** Stop the turn that is going on. */
+export function interruptAgent(id: string): Promise<void> {
+  return request(agentPath(id, "/interrupt"), { method: "POST" })
+}
+
 export type StreamHandlers = {
   onOpen: () => void
   onTextDelta: (delta: string) => void
+  /** A piece of the agent's thinking. Not every harness sends it. */
+  onReasoningDelta?: (delta: string) => void
   onMessage: (message: ChatMessage) => void
+  /** The tool call with the id `callId` ended. */
+  onToolOutput?: (callId: string, output: string) => void
+  onUsage?: (usage: Usage) => void
   onStatus: (status: string, error: string | null) => void
 }
 
@@ -166,6 +199,18 @@ export function followStream(id: string, handlers: StreamHandlers): () => void {
   source.onopen = () => handlers.onOpen()
   source.addEventListener("text_delta", (event) => {
     handlers.onTextDelta((JSON.parse(event.data) as { delta: string }).delta)
+  })
+  source.addEventListener("reasoning_delta", (event) => {
+    handlers.onReasoningDelta?.(
+      (JSON.parse(event.data) as { delta: string }).delta
+    )
+  })
+  source.addEventListener("tool_output", (event) => {
+    const data = JSON.parse(event.data) as { call_id: string; output: string }
+    handlers.onToolOutput?.(data.call_id, data.output)
+  })
+  source.addEventListener("usage", (event) => {
+    handlers.onUsage?.(JSON.parse(event.data) as Usage)
   })
   source.addEventListener("message", (event) => {
     handlers.onMessage(JSON.parse(event.data) as ChatMessage)

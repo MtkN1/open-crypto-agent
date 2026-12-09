@@ -368,6 +368,7 @@ does not show the `[Onboarding]` message.
 | `GET` | `/api/agents/{id}/messages` | The chat history, oldest first |
 | `POST` | `/api/agents/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
 | `GET` | `/api/agents/{id}/stream` | Live events (server-sent events) |
+| `POST` | `/api/agents/{id}/interrupt` | Stop the turn that is going on. Returns `204` |
 | `GET` | `/api/secret-kinds` | The kinds of secrets and their fields |
 | `GET` | `/api/secrets` | The secrets: `[{"name": "binance-main", "kind": "exchange", "venue": "binance", "note": "...", "fields": ["api_key", "api_secret"], "updated_at": 1796746784}]`. No values |
 | `PUT` | `/api/secrets/{name}` | Save a secret: `{"kind": "exchange", "venue": "binance", "note": "...", "values": {"api_key": "...", "api_secret": "..."}}`. The name is lowercase letters, digits, and dashes |
@@ -408,16 +409,27 @@ change a running `claude-native` terminal; it applies the next time the
 terminal starts.
 
 An agent looks like
-`{"id": "...", "role": "coordinator", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784, "schedule": {"enabled": false, "every_minutes": 30}}`.
+`{"id": "...", "role": "coordinator", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784, "schedule": {"enabled": false, "every_minutes": 30}, "usage": null}`.
+`usage` is `null` in the list. For one agent it is
+`{"context_tokens": 12863, "context_window": 1000000, "cost_usd": 0.03}`
+(any field can be `null`).
 
 A message looks like
-`{"id": "...", "role": "user", "text": "...", "created_at": 1796746784}`.
-`role` is `user`, `assistant`, or `error`.
+`{"id": "...", "role": "user", "text": "...", "created_at": 1796746784, "tool": null}`.
+`role` is `user`, `assistant`, `error`, `reasoning` (the agent's thinking,
+in `text`), or `tool` (a tool call). A tool call has its call id as `id`
+and `"tool": {"name": "sys_os_shell", "input": "{\"command\": \"ls\"}", "output": "..."}`.
+`output` is `null` until the tool is done.
 
 The stream sends these events:
 
 - `text_delta`: `{"delta": "..."}`, a new piece of the answer.
-- `message`: a saved message, in the same shape as above.
+- `reasoning_delta`: `{"delta": "..."}`, a new piece of the agent's
+  thinking. Not every harness sends it.
+- `message`: a saved message, thought, or tool call, in the same shape as
+  above.
+- `tool_output`: `{"call_id": "...", "output": "..."}`, a tool call ended.
+- `usage`: the same shape as `usage` on an agent.
 - `status`: `{"status": "running", "error": null}`. The status is
   `running`, `idle`, `failed`, and so on.
 

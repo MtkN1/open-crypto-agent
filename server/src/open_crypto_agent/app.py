@@ -26,9 +26,12 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    ReasoningDelta,
     Schedule,
     StatusChanged,
     TextDelta,
+    ToolOutput,
+    UsageChanged,
     check_role,
     default_schedule,
 )
@@ -101,6 +104,7 @@ class AgentService(Protocol):
     async def delete(self, agent_id: str) -> None: ...
     async def messages(self, agent_id: str) -> list[ChatMessage]: ...
     async def send(self, agent_id: str, text: str) -> str: ...
+    async def interrupt(self, agent_id: str) -> None: ...
     def events(self, agent_id: str) -> AsyncIterator[ChatEvent]: ...
 
 
@@ -262,6 +266,12 @@ class ScheduleIn(BaseModel):
     every_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
 
 
+class UsageOut(BaseModel):
+    context_tokens: int | None = None
+    context_window: int | None = None
+    cost_usd: float | None = None
+
+
 class AgentOut(BaseModel):
     id: str
     role: str
@@ -272,6 +282,8 @@ class AgentOut(BaseModel):
     status: str
     created_at: int
     schedule: ScheduleOut
+    usage: UsageOut | None = None
+    """Only for one agent, not in the list."""
 
 
 def _agent_out(info: AgentInfo) -> AgentOut:
@@ -310,11 +322,19 @@ class UpdateIn(BaseModel):
     schedule: ScheduleIn | None = None
 
 
+class ToolCallOut(BaseModel):
+    name: str
+    input: str
+    output: str | None = None
+
+
 class MessageOut(BaseModel):
     id: str
     role: str
+    """``user``, ``assistant``, ``error``, ``reasoning``, or ``tool``."""
     text: str
     created_at: int | None = None
+    tool: ToolCallOut | None = None
 
 
 class SendIn(BaseModel):
@@ -436,6 +456,12 @@ async def send_message(agent_id: str, body: SendIn, request: Request) -> SendOut
     return SendOut(id=await _service(request).send(agent_id, body.text))
 
 
+@app.post("/api/agents/{agent_id}/interrupt", status_code=204)
+async def interrupt(agent_id: str, request: Request) -> None:
+    """Stop the turn that is going on. The status goes back to ``idle``."""
+    await _service(request).interrupt(agent_id)
+
+
 def _sse(event: ChatEvent) -> str:
     match event:
         case KeepAlive():
@@ -444,8 +470,14 @@ def _sse(event: ChatEvent) -> str:
             return ": keepalive\n\n"
         case TextDelta():
             name, data = "text_delta", {"delta": event.delta}
+        case ReasoningDelta():
+            name, data = "reasoning_delta", {"delta": event.delta}
         case MessageDone():
             name, data = "message", asdict(event.message)
+        case ToolOutput():
+            name, data = "tool_output", asdict(event)
+        case UsageChanged():
+            name, data = "usage", asdict(event.usage)
         case StatusChanged():
             name, data = "status", {"status": event.status, "error": event.error}
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -455,8 +487,10 @@ def _sse(event: ChatEvent) -> str:
 async def stream(agent_id: str, request: Request) -> StreamingResponse:
     """Stream live chat events as server-sent events.
 
-    Events: ``text_delta`` (a piece of the answer), ``message`` (a saved
-    message), and ``status`` (the session status). Lines that start with
+    Events: ``text_delta`` (a piece of the answer), ``reasoning_delta`` (a
+    piece of the agent's thinking), ``message`` (a saved message, thought,
+    or tool call), ``tool_output`` (a tool call ended), ``usage`` (context
+    and cost), and ``status`` (the session status). Lines that start with
     ``:`` are comments that keep the stream alive.
     """
     service = _service(request)

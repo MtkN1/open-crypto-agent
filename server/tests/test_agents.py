@@ -21,15 +21,21 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    ReasoningDelta,
     Schedule,
     StatusChanged,
     TextDelta,
+    ToolCall,
+    ToolOutput,
+    Usage,
+    UsageChanged,
     agent_name,
     bundle_agent,
     check_role,
     harness_efforts,
     harness_status,
     item_to_message,
+    items_to_messages,
     schedule_from_labels,
     stream_event_to_chat_event,
 )
@@ -330,6 +336,81 @@ def test_stream_events() -> None:
 
     presence = SimpleNamespace(type="session.presence")
     assert stream_event_to_chat_event(presence) is None
+
+
+def test_stream_tool_calls_thinking_and_usage() -> None:
+    # Items on the live stream have their fields at the top level.
+    call = {
+        "id": "fc_1",
+        "type": "function_call",
+        "status": "in_progress",
+        "name": "sys_os_shell",
+        "arguments": '{"command": "ls"}',
+        "call_id": "toolu_1",
+    }
+    done = SimpleNamespace(type="response.output_item.done", item=call)
+    assert stream_event_to_chat_event(done) == MessageDone(
+        ChatMessage(
+            id="toolu_1",
+            role="tool",
+            text="",
+            tool=ToolCall(name="sys_os_shell", input='{"command": "ls"}'),
+        )
+    )
+    output = {
+        "id": "fco_1",
+        "type": "function_call_output",
+        "call_id": "toolu_1",
+        "output": "a.md",
+    }
+    ended = SimpleNamespace(type="response.output_item.done", item=output)
+    assert stream_event_to_chat_event(ended) == ToolOutput("toolu_1", "a.md")
+
+    think = SimpleNamespace(type="response.reasoning_text.delta", delta="Hmm")
+    assert stream_event_to_chat_event(think) == ReasoningDelta("Hmm")
+
+    usage = SimpleNamespace(
+        type="session.usage",
+        context_tokens=10,
+        context_window=100,
+        total_cost_usd=0.5,
+        cost_hidden=None,
+    )
+    assert stream_event_to_chat_event(usage) == UsageChanged(Usage(10, 100, 0.5))
+
+
+def test_items_to_messages_puts_outputs_in_calls() -> None:
+    items = [
+        {"id": "u", "type": "message", "data": {"role": "user", "content": "hi"}},
+        {
+            "id": "r",
+            "type": "reasoning",
+            "data": {"content": [{"type": "reasoning_text", "text": "Think"}]},
+        },
+        {
+            "id": "c",
+            "type": "function_call",
+            "created_at": 5,
+            "data": {"name": "Read", "arguments": {"path": "a"}, "call_id": "k"},
+        },
+        {
+            "id": "o",
+            "type": "function_call_output",
+            "data": {"call_id": "k", "output": [{"type": "text", "text": "body"}]},
+        },
+        {"id": "x", "type": "function_call_output", "data": {"call_id": "gone"}},
+    ]
+    assert items_to_messages(items) == [
+        ChatMessage(id="u", role="user", text="hi"),
+        ChatMessage(id="r", role="reasoning", text="Think"),
+        ChatMessage(
+            id="k",
+            role="tool",
+            text="",
+            created_at=5,
+            tool=ToolCall(name="Read", input='{"path": "a"}', output="body"),
+        ),
+    ]
 
 
 COORDINATOR_LABELS = {"oca.role": "coordinator", "oca.harness": "claude-native"}
@@ -699,6 +780,7 @@ async def test_chat_rename_and_delete(tmp_path: Path) -> None:
             ChatMessage(id="i1", role="user", text="hi")
         ]
         assert await agents.send("c1", "hello") == "i9"
+        await agents.interrupt("c1")
         assert (await agents.rename("c1", "Renamed")).name == "Renamed"
         assert (await agents.set_model("c1", "opus")).model == "opus"
         assert (await agents.set_effort("c1", "max")).effort == "max"
@@ -710,6 +792,7 @@ async def test_chat_rename_and_delete(tmp_path: Path) -> None:
     assert fake.posted[0][1]["data"]["content"] == [
         {"type": "input_text", "text": "hello"}
     ]
+    assert fake.posted[1][1]["type"] == "interrupt"
     assert fake.patched[0] == ("c1", {"title": "Renamed"})
     # Not silent, so Omnigent passes the effort to the running harness.
     assert ("c1", {"reasoning_effort": "max"}) in fake.patched

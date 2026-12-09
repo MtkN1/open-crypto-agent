@@ -15,9 +15,14 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    ReasoningDelta,
     Schedule,
     StatusChanged,
     TextDelta,
+    ToolCall,
+    ToolOutput,
+    Usage,
+    UsageChanged,
     check_every,
     default_schedule,
 )
@@ -46,6 +51,7 @@ class FakeAgents:
     def __init__(self, *agents: AgentInfo) -> None:
         self.agents = {c.id: c for c in agents}
         self.sent: list[tuple[str, str]] = []
+        self.interrupted: list[str] = []
 
     async def harnesses(self) -> list[Harness]:
         return [Harness(id="claude-native", status="ready", efforts=("low", "high"))]
@@ -121,17 +127,29 @@ class FakeAgents:
 
     async def messages(self, agent_id: str) -> list[ChatMessage]:
         await self.get(agent_id)
-        return [ChatMessage(id="u1", role="user", text="hi", created_at=3), HELLO]
+        tool = ToolCall(name="sys_os_shell", input='{"command": "ls"}', output="a.md")
+        return [
+            ChatMessage(id="u1", role="user", text="hi", created_at=3),
+            ChatMessage(id="call1", role="tool", text="", tool=tool),
+            HELLO,
+        ]
 
     async def send(self, agent_id: str, text: str) -> str:
         await self.get(agent_id)
         self.sent.append((agent_id, text))
         return "u2"
 
+    async def interrupt(self, agent_id: str) -> None:
+        await self.get(agent_id)
+        self.interrupted.append(agent_id)
+
     async def events(self, agent_id: str) -> AsyncIterator[ChatEvent]:
         assert agent_id in self.agents
         yield StatusChanged(status="running")
         yield KeepAlive()
+        yield ReasoningDelta(delta="Hmm")
+        yield ToolOutput(call_id="call1", output="a.md")
+        yield UsageChanged(Usage(context_tokens=10, context_window=100, cost_usd=0.5))
         yield TextDelta(delta="Hel")
         yield MessageDone(HELLO)
 
@@ -212,6 +230,7 @@ def test_create_list_and_get() -> None:
         "status": "idle",
         "created_at": 100,
         "schedule": {"enabled": False, "every_minutes": 30},
+        "usage": None,
     }
     assert second.json()["harness"] == "claude-sdk"
     assert second.json()["effort"] == "high"
@@ -261,9 +280,36 @@ def test_list_messages() -> None:
     with client_with(FakeAgents(info())) as client:
         response = client.get("/api/agents/c1/messages")
     assert response.json() == [
-        {"id": "u1", "role": "user", "text": "hi", "created_at": 3},
-        {"id": "a1", "role": "assistant", "text": "Hello", "created_at": None},
+        {"id": "u1", "role": "user", "text": "hi", "created_at": 3, "tool": None},
+        {
+            "id": "call1",
+            "role": "tool",
+            "text": "",
+            "created_at": None,
+            "tool": {
+                "name": "sys_os_shell",
+                "input": '{"command": "ls"}',
+                "output": "a.md",
+            },
+        },
+        {
+            "id": "a1",
+            "role": "assistant",
+            "text": "Hello",
+            "created_at": None,
+            "tool": None,
+        },
     ]
+
+
+def test_interrupt() -> None:
+    fake = FakeAgents(info())
+    with client_with(fake) as client:
+        response = client.post("/api/agents/c1/interrupt")
+        missing = client.post("/api/agents/nope/interrupt")
+    assert response.status_code == HTTPStatus.NO_CONTENT
+    assert fake.interrupted == ["c1"]
+    assert missing.status_code == HTTPStatus.NOT_FOUND
 
 
 def test_send_message() -> None:
@@ -285,9 +331,13 @@ def test_stream_sends_server_sent_events() -> None:
         ": connected\n\n"
         'event: status\ndata: {"status": "running", "error": null}\n\n'
         ": keepalive\n\n"
+        'event: reasoning_delta\ndata: {"delta": "Hmm"}\n\n'
+        'event: tool_output\ndata: {"call_id": "call1", "output": "a.md"}\n\n'
+        "event: usage\ndata: "
+        '{"context_tokens": 10, "context_window": 100, "cost_usd": 0.5}\n\n'
         'event: text_delta\ndata: {"delta": "Hel"}\n\n'
         'event: message\ndata: {"id": "a1", "role": "assistant", "text": "Hello", '
-        '"created_at": null}\n\n'
+        '"created_at": null, "tool": null}\n\n'
     )
 
 
