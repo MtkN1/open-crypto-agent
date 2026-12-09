@@ -161,3 +161,59 @@ export function followStream(id: string, handlers: StreamHandlers): () => void {
   })
   return () => source.close()
 }
+
+/** A field of a secret kind. `secret: false` is a public value, like an address. */
+export type SecretField = {
+  name: string
+  required: boolean
+  secret: boolean
+}
+
+/** A kind of secret, like `exchange` (API key and secret). */
+export type SecretKind = {
+  id: string
+  label: string
+  fields: SecretField[]
+}
+
+/** A saved secret. The app never sends its values to the web client. */
+export type Secret = {
+  name: string
+  kind: string
+  /** The exchange or chain, like `binance` or `hyperliquid`. */
+  venue: string
+  note: string
+  /** The fields it has, like `["api_key", "api_secret"]`. */
+  fields: string[]
+  updated_at: number
+}
+
+export function listSecretKinds(): Promise<SecretKind[]> {
+  return request("/api/secret-kinds")
+}
+
+export function listSecrets(): Promise<Secret[]> {
+  return request("/api/secrets")
+}
+
+/** Save a secret, or replace it. `name` is lowercase letters, digits, and dashes. */
+export function saveSecret(
+  name: string,
+  input: {
+    kind: string
+    venue: string
+    note: string
+    values: Record<string, string>
+  }
+): Promise<Secret> {
+  return request(`/api/secrets/${encodeURIComponent(name)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  })
+}
+
+export function deleteSecret(name: string): Promise<void> {
+  return request(`/api/secrets/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  })
+}

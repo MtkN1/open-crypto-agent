@@ -1,0 +1,270 @@
+"""Secrets: exchange API keys and wallet keys.
+
+The person saves them in the app. Agents and bots read them from the app's
+HTTP API by name. They live in one JSON file outside the workspace, so they
+never go into the workspace files or its Git.
+
+Each secret has a **kind**, which says which fields it has:
+
+- ``exchange``: ``api_key`` and ``api_secret``. Most exchanges, like
+  Binance, Bybit, and Kraken.
+- ``exchange-passphrase``: ``api_key``, ``api_secret``, and
+  ``passphrase``. Exchanges like OKX, Bitget, and KuCoin.
+- ``wallet``: ``private_key``, and maybe ``address``. A wallet for DEXs and
+  DeFi, like Hyperliquid.
+
+This is not strong security. The file is only readable by its owner (mode
+``0600``), and that is all. It fits an app that runs on your own machine or
+your own private network.
+"""
+
+import json
+import os
+import re
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+"""Short, lowercase names with dashes, like ``binance-main``."""
+
+FILE_MODE = 0o600
+
+
+@dataclass(frozen=True)
+class Field:
+    """A field of a secret kind.
+
+    ``secret`` is ``False`` for a public value, like a wallet address. The
+    app does not hide public values in logs or Git.
+    """
+
+    name: str
+    required: bool = True
+    secret: bool = True
+
+
+@dataclass(frozen=True)
+class Kind:
+    id: str
+    label: str
+    fields: tuple[Field, ...]
+
+
+KINDS: dict[str, Kind] = {
+    kind.id: kind
+    for kind in (
+        Kind(
+            "exchange",
+            "Exchange: API key and secret",
+            (Field("api_key"), Field("api_secret")),
+        ),
+        Kind(
+            "exchange-passphrase",
+            "Exchange: API key, secret, and passphrase",
+            (Field("api_key"), Field("api_secret"), Field("passphrase")),
+        ),
+        Kind(
+            "wallet",
+            "Wallet: private key",
+            (
+                Field("private_key"),
+                Field("address", required=False, secret=False),
+            ),
+        ),
+    )
+}
+
+
+class SecretError(Exception):
+    """A secret that is not usable, or a bad secrets file."""
+
+
+class NoSecretError(SecretError):
+    """There is no secret with this name."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"no secret named {name!r}")
+
+
+@dataclass(frozen=True)
+class SecretInfo:
+    """A secret without its values. ``fields`` are the fields it has."""
+
+    name: str
+    kind: str
+    venue: str
+    note: str
+    fields: list[str]
+    updated_at: int
+
+
+@dataclass(frozen=True)
+class SecretValues:
+    """A secret with its values."""
+
+    name: str
+    kind: str
+    venue: str
+    values: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _Secret:
+    kind: str
+    venue: str
+    note: str
+    values: dict[str, str]
+    updated_at: int
+
+    def info(self, name: str) -> SecretInfo:
+        return SecretInfo(
+            name=name,
+            kind=self.kind,
+            venue=self.venue,
+            note=self.note,
+            fields=list(self.values),
+            updated_at=self.updated_at,
+        )
+
+
+def check_name(name: str) -> None:
+    if not NAME_PATTERN.fullmatch(name):
+        msg = (
+            f"bad secret name {name!r}: use lowercase letters, digits, and "
+            "dashes, like binance-main"
+        )
+        raise SecretError(msg)
+
+
+def check_values(kind_id: str, values: dict[str, str]) -> dict[str, str]:
+    """Return ``values`` without empty fields, or raise ``SecretError``."""
+    kind = KINDS.get(kind_id)
+    if kind is None:
+        msg = f"unknown kind {kind_id!r}: use one of {', '.join(KINDS)}"
+        raise SecretError(msg)
+    known = {f.name for f in kind.fields}
+    if unknown := sorted(set(values) - known):
+        msg = f"{kind_id} has no field {', '.join(unknown)}"
+        raise SecretError(msg)
+    cleaned = {k: v.strip() for k, v in values.items() if v.strip()}
+    if missing := [f.name for f in kind.fields if f.required and f.name not in cleaned]:
+        msg = f"{kind_id} needs {', '.join(missing)}"
+        raise SecretError(msg)
+    return {f.name: cleaned[f.name] for f in kind.fields if f.name in cleaned}
+
+
+def _parse(item: object) -> _Secret | None:
+    if not isinstance(item, dict):
+        return None
+    values = item.get("values")
+    if not isinstance(values, dict):
+        return None
+    return _Secret(
+        kind=str(item.get("kind", "")),
+        venue=str(item.get("venue", "")),
+        note=str(item.get("note", "")),
+        values={str(k): str(v) for k, v in values.items()},
+        updated_at=int(item.get("updated_at", 0)),
+    )
+
+
+class SecretStore:
+    """The secrets in one JSON file, by name."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def _load(self) -> dict[str, _Secret]:
+        if not self.path.is_file():
+            return {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except ValueError as error:
+            msg = f"{self.path} is not valid JSON"
+            raise SecretError(msg) from error
+        if not isinstance(raw, dict):
+            msg = f"{self.path} must hold a JSON object"
+            raise SecretError(msg)
+        secrets = {str(name): _parse(item) for name, item in raw.items()}
+        return {name: s for name, s in secrets.items() if s is not None}
+
+    def _save(self, secrets: dict[str, _Secret]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            name: {
+                "kind": s.kind,
+                "venue": s.venue,
+                "note": s.note,
+                "values": s.values,
+                "updated_at": s.updated_at,
+            }
+            for name, s in sorted(secrets.items())
+        }
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        # Create the file with mode 0600 from the start, so the values are
+        # never readable by others, not even for a moment.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2, ensure_ascii=False)
+            file.write("\n")
+        tmp.chmod(FILE_MODE)
+        tmp.replace(self.path)
+
+    def all(self) -> list[SecretInfo]:
+        """Return all secrets without values, sorted by name."""
+        return [s.info(name) for name, s in sorted(self._load().items())]
+
+    def get(self, name: str) -> SecretValues:
+        """Return a secret with its values."""
+        secret = self._load().get(name)
+        if secret is None:
+            raise NoSecretError(name)
+        return SecretValues(
+            name=name, kind=secret.kind, venue=secret.venue, values=dict(secret.values)
+        )
+
+    def hidden_values(self) -> list[str]:
+        """Return the values to hide in logs and keep out of Git.
+
+        Public fields, like a wallet address, are not in it.
+        """
+        result = []
+        for secret in self._load().values():
+            kind = KINDS.get(secret.kind)
+            public = {f.name for f in kind.fields if not f.secret} if kind else set()
+            result += [v for k, v in secret.values.items() if v and k not in public]
+        return result
+
+    def set(
+        self,
+        name: str,
+        kind: str,
+        values: dict[str, str],
+        *,
+        venue: str = "",
+        note: str = "",
+    ) -> SecretInfo:
+        """Add a secret, or replace it."""
+        check_name(name)
+        secret = _Secret(
+            kind=kind,
+            venue=venue.strip(),
+            note=note.strip(),
+            values=check_values(kind, values),
+            updated_at=int(time.time()),
+        )
+        secrets = self._load()
+        secrets[name] = secret
+        self._save(secrets)
+        return secret.info(name)
+
+    def delete(self, name: str) -> None:
+        """Delete a secret for good."""
+        secrets = self._load()
+        if secrets.pop(name, None) is None:
+            raise NoSecretError(name)
+        self._save(secrets)

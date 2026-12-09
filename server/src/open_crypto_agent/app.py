@@ -1,7 +1,10 @@
 """The FastAPI app."""
 
+import asyncio
+import ipaddress
 import json
-from contextlib import asynccontextmanager
+import logging
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -26,7 +29,17 @@ from open_crypto_agent.agents import (
     TextDelta,
     check_role,
 )
+from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
+from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
+from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
+from open_crypto_agent.secrets_store import (
+    KINDS,
+    NoSecretError,
+    SecretError,
+    SecretStore,
+)
+from open_crypto_agent.settings import config_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
@@ -38,6 +51,10 @@ DEFAULT_PORT = 8000
 REPO_ROOT = Path(__file__).resolve().parents[3]
 AGENTS_DIR = REPO_ROOT / "agents"
 CLIENT_DIST = REPO_ROOT / "client" / "dist"
+BACKUP_INTERVAL = 30 * 60
+"""Seconds between two backups of the workspace."""
+
+log = logging.getLogger(__name__)
 
 
 class AgentService(Protocol):
@@ -73,6 +90,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     and the port and the worker limit from ``app.state.port`` and
     ``app.state.max_workers``. ``python -m open_crypto_agent --workspace
     <folder>`` sets them before the app starts.
+
+    Without a test, this also opens the secrets and the bots, makes the
+    workspace a Git repository, and backs it up every
+    :data:`BACKUP_INTERVAL` seconds.
     """
     max_workers = getattr(app.state, "max_workers", DEFAULT_MAX_WORKERS)
     # A new MCP server each time the app starts: its session manager runs
@@ -95,6 +116,15 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
             "`python -m open_crypto_agent --workspace <folder>`"
         )
         raise RuntimeError(msg)
+    folder = config_dir()
+    app.state.secrets = SecretStore(folder / "secrets.json")
+    app.state.bots = Bots(workspace, folder / "bots")
+    try:
+        if ensure_repo(workspace):
+            log.info("made the workspace a Git repository: %s", workspace)
+    except BackupError as error:
+        log.warning("the workspace is not a Git repository: %s", error)
+    backups = asyncio.create_task(_back_up_often(app))
     url = DEFAULT_OMNIGENT_URL
     port = getattr(app.state, "port", DEFAULT_PORT)
     async with OmnigentClient(base_url=url) as client:
@@ -109,7 +139,24 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
         try:
             yield
         finally:
+            backups.cancel()
+            with suppress(asyncio.CancelledError):
+                await backups
             await agents.aclose()
+
+
+async def _back_up_often(app: FastAPI) -> None:
+    while True:
+        await asyncio.sleep(BACKUP_INTERVAL)
+        try:
+            result = await asyncio.to_thread(
+                backup, app.state.workspace, app.state.secrets.hidden_values()
+            )
+        except BackupError as error:
+            log.warning("backup failed: %s", error)
+            continue
+        app.state.last_backup = result
+        log.info("backup: %s", result.message)
 
 
 app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
@@ -129,6 +176,23 @@ async def agent_error(_request: Request, error: AgentError) -> JSONResponse:
     """Turn agent errors into HTTP errors with a readable message."""
     status = 404 if isinstance(error, NoAgentError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
+
+
+@app.exception_handler(SecretError)
+async def secret_error(_request: Request, error: SecretError) -> JSONResponse:
+    status = 404 if isinstance(error, NoSecretError) else 400
+    return JSONResponse(status_code=status, content={"detail": str(error)})
+
+
+@app.exception_handler(BotError)
+async def bot_error(_request: Request, error: BotError) -> JSONResponse:
+    status = 404 if isinstance(error, NoBotError) else 400
+    return JSONResponse(status_code=status, content={"detail": str(error)})
+
+
+@app.exception_handler(BackupError)
+async def backup_error(_request: Request, error: BackupError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(error)})
 
 
 class HarnessOut(BaseModel):
@@ -300,6 +364,216 @@ async def stream(agent_id: str, request: Request) -> StreamingResponse:
             yield _sse(event)
 
     return StreamingResponse(body(), media_type="text/event-stream")
+
+
+def _require_local(request: Request) -> None:
+    """Allow only calls from this machine.
+
+    Agents and bots run on this machine. Other machines (when the app
+    listens on ``0.0.0.0``) cannot read secret values or start commands.
+    """
+    host = request.client.host if request.client else ""
+    try:
+        local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = host == "localhost"
+    if not local:
+        raise HTTPException(status_code=403, detail="only allowed from this machine")
+
+
+class SecretOut(BaseModel):
+    name: str
+    kind: str
+    venue: str
+    note: str
+    fields: list[str]
+    updated_at: int
+
+
+class SecretIn(BaseModel):
+    kind: str = Field(min_length=1)
+    venue: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=500)
+    values: dict[str, str]
+
+
+class SecretValuesOut(BaseModel):
+    name: str
+    kind: str
+    venue: str
+    values: dict[str, str]
+
+
+class KindFieldOut(BaseModel):
+    name: str
+    required: bool
+    secret: bool
+
+
+class KindOut(BaseModel):
+    id: str
+    label: str
+    fields: list[KindFieldOut]
+
+
+def _secrets(request: Request) -> SecretStore:
+    return request.app.state.secrets
+
+
+@app.get("/api/secret-kinds")
+def list_secret_kinds() -> list[KindOut]:
+    """List the kinds of secrets and their fields."""
+    return [
+        KindOut(
+            id=k.id,
+            label=k.label,
+            fields=[KindFieldOut(**asdict(f)) for f in k.fields],
+        )
+        for k in KINDS.values()
+    ]
+
+
+@app.get("/api/secrets")
+def list_secrets(request: Request) -> list[SecretOut]:
+    """List the saved secrets, without their values."""
+    return [SecretOut(**asdict(s)) for s in _secrets(request).all()]
+
+
+@app.put("/api/secrets/{name}")
+def save_secret(name: str, body: SecretIn, request: Request) -> SecretOut:
+    """Save a secret, or replace it. The values are never sent back here."""
+    info = _secrets(request).set(
+        name, body.kind, body.values, venue=body.venue, note=body.note
+    )
+    return SecretOut(**asdict(info))
+
+
+@app.delete("/api/secrets/{name}", status_code=204)
+def delete_secret(name: str, request: Request) -> None:
+    """Delete a secret for good."""
+    _secrets(request).delete(name)
+
+
+@app.get("/api/secrets/{name}/values")
+def read_secret(name: str, request: Request) -> SecretValuesOut:
+    """Return a secret with its values. Only from this machine.
+
+    Agents and bots call this. The web client never does.
+    """
+    _require_local(request)
+    return SecretValuesOut(**asdict(_secrets(request).get(name)))
+
+
+class ToolOut(BaseModel):
+    name: str
+    purpose: str
+    path: str | None
+
+
+class BackupOut(BaseModel):
+    committed: bool
+    pushed: bool
+    message: str
+
+
+class EnvironmentOut(BaseModel):
+    workspace: str
+    tools: list[ToolOut]
+    git_remote: str | None
+    last_backup: BackupOut | None
+
+
+def _backup_out(result: BackupResult | None) -> BackupOut | None:
+    return None if result is None else BackupOut(**asdict(result))
+
+
+@app.get("/api/environment")
+def environment(request: Request) -> EnvironmentOut:
+    """Return what this machine has: tools, the Git remote, the last backup."""
+    workspace = request.app.state.workspace
+    return EnvironmentOut(
+        workspace=str(workspace),
+        tools=[ToolOut(**asdict(t)) for t in find_tools()],
+        git_remote=git_remote(workspace),
+        last_backup=_backup_out(getattr(request.app.state, "last_backup", None)),
+    )
+
+
+@app.post("/api/backup")
+def back_up_now(request: Request) -> BackupOut:
+    """Commit and push the workspace now."""
+    state = request.app.state
+    result = backup(state.workspace, state.secrets.hidden_values())
+    state.last_backup = result
+    return BackupOut(**asdict(result))
+
+
+class BotOut(BaseModel):
+    name: str
+    folder: str
+    command: list[str]
+    status: str
+
+
+class BotIn(BaseModel):
+    folder: str = Field(min_length=1)
+    command: list[str] = Field(min_length=1)
+
+
+def _bots(request: Request) -> Bots:
+    return request.app.state.bots
+
+
+def _bot_out(info: BotInfo) -> BotOut:
+    return BotOut(**asdict(info))
+
+
+@app.get("/api/bots")
+def list_bots(request: Request) -> list[BotOut]:
+    """List the bots and their status."""
+    return [_bot_out(b) for b in _bots(request).all()]
+
+
+@app.put("/api/bots/{name}")
+def start_bot(name: str, body: BotIn, request: Request) -> BotOut:
+    """Start a bot, or restart it. Only from this machine."""
+    _require_local(request)
+    return _bot_out(_bots(request).start(name, body.folder, body.command))
+
+
+@app.post("/api/bots/{name}/stop")
+def stop_bot(name: str, request: Request) -> BotOut:
+    """Stop a bot."""
+    return _bot_out(_bots(request).stop(name))
+
+
+@app.delete("/api/bots/{name}", status_code=204)
+def delete_bot(name: str, request: Request) -> None:
+    """Stop a bot and remove it from the list."""
+    _bots(request).delete(name)
+
+
+@app.get("/api/bots/{name}/logs")
+def bot_logs(name: str, request: Request, lines: int = 200) -> list[str]:
+    """Return the last lines of a bot log. Secret values are hidden."""
+    return _bots(request).logs(name, max(1, min(lines, 5000)))
+
+
+@app.api_route(
+    "/api/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    include_in_schema=False,
+)
+async def unknown_api(path: str) -> None:
+    """Answer ``404`` for an unknown API route, whatever the method.
+
+    Without this, ``serve_client`` makes a ``PUT`` or ``POST`` to an unknown
+    route answer ``405 Method Not Allowed``, which hides the real problem:
+    most often an app that still runs old code. Keep this after all API
+    routes.
+    """
+    msg = f"no API route /api/{path}. If you just updated the app, restart it"
+    raise HTTPException(status_code=404, detail=msg)
 
 
 def serve_client(app: FastAPI, dist: Path) -> None:

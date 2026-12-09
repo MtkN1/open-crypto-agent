@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import httpx2
 import pytest
+from omnigent.spec import parse
 from omnigent_client import OmnigentClient
 from open_crypto_agent.agents import (
     ROLES,
@@ -50,6 +51,7 @@ def make_agents_dir(tmp_path: Path) -> Path:
         (tmp_path / role / "config.yaml").write_text(f"spec_version: 1\nname: {role}\n")
         (tmp_path / role / "AGENTS.md").write_text(f"You are the {role}.\n")
     (tmp_path / "WORKSPACE.md").write_text("# The workspace\n")
+    (tmp_path / "OPERATIONS.md").write_text("# Operations\n")
     return tmp_path
 
 
@@ -70,6 +72,7 @@ def test_bundle_sets_the_harness_and_name(tmp_path: Path) -> None:
     assert files["config.yaml"] == (
         "spec_version: 1\nname: worker-claude-native\n\n"
         "executor:\n  type: omnigent\n  config:\n    harness: claude-native\n"
+        "\nos_env:\n  type: caller_process\n  sandbox:\n    type: none\n"
     )
     assert files["AGENTS.md"] == "You are the worker.\n"
 
@@ -80,7 +83,7 @@ def test_bundle_adds_the_workspace_rules(tmp_path: Path) -> None:
         agents_dir / "research",
         "research",
         "codex",
-        workspace_rules=agents_dir / "WORKSPACE.md",
+        rules=[agents_dir / "WORKSPACE.md"],
     )
     files = read_bundle(bundle)
     assert files["AGENTS.md"] == "You are the research.\n\n# The workspace\n"
@@ -93,7 +96,8 @@ def test_bundle_adds_the_mcp_server(tmp_path: Path) -> None:
         bundle_agent(agents_dir / "research", "research", "codex", mcp_url=url)
     )
     assert files["config.yaml"].endswith(
-        "    harness: codex\n\n"
+        "    harness: codex\n"
+        "\nos_env:\n  type: caller_process\n  sandbox:\n    type: none\n\n"
         "tools:\n  open_crypto_agent:\n    type: mcp\n"
         "    url: http://127.0.0.1:8000/mcp/\n"
     )
@@ -102,6 +106,50 @@ def test_bundle_adds_the_mcp_server(tmp_path: Path) -> None:
     )
     with pytest.raises(AgentError, match="must not set tools"):
         bundle_agent(agents_dir / "research", "research", "codex", mcp_url=url)
+
+
+def test_bundle_adds_the_operations_rules_after_the_workspace_rules(
+    tmp_path: Path,
+) -> None:
+    agents_dir = make_agents_dir(tmp_path)
+    bundle = bundle_agent(
+        agents_dir / "worker",
+        "worker",
+        "codex",
+        rules=[agents_dir / "WORKSPACE.md", agents_dir / "OPERATIONS.md"],
+    )
+    files = read_bundle(bundle)
+    assert files["AGENTS.md"] == (
+        "You are the worker.\n\n# The workspace\n\n# Operations\n"
+    )
+
+
+def test_bundle_rejects_an_os_env_in_config(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "name: coordinator\nos_env:\n  type: caller_process\n"
+    )
+    with pytest.raises(AgentError, match="os_env"):
+        bundle_agent(tmp_path, "coordinator", "claude-sdk")
+
+
+def test_bundle_parses_as_an_omnigent_spec_without_sandbox(tmp_path: Path) -> None:
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir()
+    make_agents_dir(agents_dir)
+    out = tmp_path / "bundle"
+    out.mkdir()
+    bundle = bundle_agent(
+        agents_dir / "coordinator",
+        "coordinator",
+        "claude-native",
+        mcp_url="http://127.0.0.1:8000/mcp/",
+    )
+    for name, text in read_bundle(bundle).items():
+        (out / name).write_text(text)
+    spec = parse(out)
+    assert spec.os_env is not None
+    assert spec.os_env.sandbox is not None
+    assert spec.os_env.sandbox.type == "none"
 
 
 def test_agent_name_is_per_role_and_harness() -> None:
@@ -509,8 +557,8 @@ async def test_create_many(tmp_path: Path) -> None:
     # Every role gets the workspace rules at the end of its prompt.
     prompts = [files["AGENTS.md"] for files in fake.installed]
     assert prompts == [
-        "You are the coordinator.\n\n# The workspace\n",
-        "You are the worker.\n\n# The workspace\n",
+        "You are the coordinator.\n\n# The workspace\n\n# Operations\n",
+        "You are the worker.\n\n# The workspace\n\n# Operations\n",
     ]
     assert fake.created[0]["agent_id"] == AGENT_ID
     assert fake.created[0]["host_id"] == "h1"

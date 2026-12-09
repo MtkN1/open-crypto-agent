@@ -1,4 +1,10 @@
-import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import {
+  EllipsisIcon,
+  KeyRoundIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { HarnessIcon } from "@/components/harness-icon"
 import { Button } from "@/components/ui/button"
@@ -26,6 +32,7 @@ export function AppSidebar({
   onCreate,
   onRename,
   onDelete,
+  onSecrets,
 }: {
   agents: Agent[] | undefined
   selectedId: string | null
@@ -34,6 +41,7 @@ export function AppSidebar({
   onCreate: (role: Role) => void
   onRename: (agent: Agent) => void
   onDelete: (agent: Agent) => void
+  onSecrets: () => void
 }) {
   // Without a coordinator, "New agent" starts with one, because the
   // coordinator is where a person starts.
@@ -72,6 +80,17 @@ export function AppSidebar({
             />
           ))}
       </nav>
+      <div className="border-t px-2 py-2">
+        <Button
+          variant="ghost"
+          className="w-full justify-start"
+          onClick={onSecrets}
+          disabled={failed}
+        >
+          <KeyRoundIcon />
+          Secrets
+        </Button>
+      </div>
     </aside>
   )
 }

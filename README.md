@@ -11,6 +11,7 @@ pnpm-lock.yaml
 agents/           The built-in agents: coordinator/, research/, worker/
                   (Omnigent agent bundles). See "Agents and roles"
 agents/WORKSPACE.md  How agents use the workspace (shared by all agents)
+agents/OPERATIONS.md Secrets, bots, deploys, and backups (shared by all agents)
 client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
   src/open_crypto_agent/
@@ -184,11 +185,14 @@ Every agent has a **role**. The built-in roles are:
 | `worker` | `agents/worker/` | Owns one idea and builds, tests, and runs its strategy |
 
 `agents/WORKSPACE.md` holds the workspace rules that all roles share.
+`agents/OPERATIONS.md` holds the rules for secrets, bots, deploys, and
+backups. All roles get both.
 
 When you create an agent, the app installs `agents/<role>/` on the
 Omnigent server as `<role>-<harness>` (for example
-`worker-claude-native`), with the harness added to `config.yaml` and
-`agents/WORKSPACE.md` added to the end of `AGENTS.md`. Each role needs its
+`worker-claude-native`), with the harness and `os_env` (no sandbox, see
+below) added to `config.yaml`, and `agents/WORKSPACE.md` and
+`agents/OPERATIONS.md` added to the end of `AGENTS.md`. Each role needs its
 own agent on each harness, because a session follows the latest version of
 its agent. Then the app creates a session labeled `oca.role=<role>` and
 `oca.harness=<harness>` on an online host. You can rename it and change
@@ -198,6 +202,48 @@ for good.
 
 Each agent session gets the workspace as its working directory. The
 session keeps the folder it got when you created it.
+
+Agents run **without the Omnigent sandbox** (`os_env.sandbox.type: none`).
+They have the same rights as the person who runs the app, so they can use
+`aws`, `gcloud`, `gh`, and `git push` with the person's login. This is on
+purpose: the agents work on their own. Run the app only as a user whose
+files and logins you are fine to give to the agents.
+
+### Secrets, bots, and backups
+
+The app keeps its own files outside the workspace, in
+`~/.config/open-crypto-agent/` (or `$XDG_CONFIG_HOME/open-crypto-agent/`,
+or `$OPEN_CRYPTO_AGENT_CONFIG_DIR`):
+
+- `secrets.json`: the secrets. Only its owner can read it (mode `0600`).
+  This is not strong security. It fits an app on your own machine or
+  private network.
+- `bots/bots.json` and `bots/logs/<name>.log`: the bots and their logs.
+
+Each secret has a name, a venue (the exchange or chain, like `binance`),
+and a kind with its fields:
+
+| Kind | Fields | For |
+| --- | --- | --- |
+| `exchange` | `api_key`, `api_secret` | Binance, Bybit, Kraken, and most exchanges |
+| `exchange-passphrase` | `api_key`, `api_secret`, `passphrase` | OKX, Bitget, KuCoin |
+| `wallet` | `private_key`, and maybe `address` | DEXs and DeFi, like Hyperliquid |
+
+Agents and bots read the values with `GET /api/secrets/{name}/values`.
+This route works only from this machine, even when the app listens on
+`0.0.0.0`. No other route returns a value. A wallet `address` is public, so
+the app does not hide it in logs or Git.
+
+A **bot** is a program that keeps running, like a trading bot. The app runs
+each bot as the pitchfork daemon `bot-<name>`, through
+`python -m open_crypto_agent.bot_runner`. The runner writes the bot output
+to its log, with every saved secret value replaced by `***`.
+
+The workspace is a Git repository. When the app starts, it runs `git init`
+in the workspace if it is not a repository. Every 30 minutes it commits all
+changes and pushes to the `origin` remote, if there is one. It does not
+commit or push if a saved secret value is in the changes or in the commits
+to push.
 
 ### MCP tools for agents
 
@@ -236,8 +282,22 @@ does not work from other machines, even with `--host 0.0.0.0`.
 | `GET` | `/api/agents/{id}/messages` | The chat history, oldest first |
 | `POST` | `/api/agents/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
 | `GET` | `/api/agents/{id}/stream` | Live events (server-sent events) |
+| `GET` | `/api/secret-kinds` | The kinds of secrets and their fields |
+| `GET` | `/api/secrets` | The secrets: `[{"name": "binance-main", "kind": "exchange", "venue": "binance", "note": "...", "fields": ["api_key", "api_secret"], "updated_at": 1796746784}]`. No values |
+| `PUT` | `/api/secrets/{name}` | Save a secret: `{"kind": "exchange", "venue": "binance", "note": "...", "values": {"api_key": "...", "api_secret": "..."}}`. The name is lowercase letters, digits, and dashes |
+| `DELETE` | `/api/secrets/{name}` | Delete a secret. Returns `204` |
+| `GET` | `/api/secrets/{name}/values` | `{"name": "...", "kind": "...", "venue": "...", "values": {...}}`. Only from this machine, else `403` |
+| `GET` | `/api/environment` | The workspace, the tools on this machine (`git`, `gh`, `docker`, `aws`, `gcloud`), the Git remote, and the last backup |
+| `POST` | `/api/backup` | Commit and push the workspace now |
+| `GET` | `/api/bots` | The bots and their status |
+| `PUT` | `/api/bots/{name}` | Start or restart a bot: `{"folder": "strategies/x", "command": ["uv", "run", "bot.py"]}`. Only from this machine |
+| `POST` | `/api/bots/{name}/stop` | Stop a bot |
+| `DELETE` | `/api/bots/{name}` | Stop a bot and remove it from the list. Returns `204` |
+| `GET` | `/api/bots/{name}/logs` | The last lines of the bot log. `?lines=200` |
 
-An unknown `id` returns `404`. An unknown role returns `400`.
+An unknown `id` returns `404`. An unknown role returns `400`. An unknown
+`/api/...` route returns `404` for every method. If you get this for a
+route this README lists, the app still runs old code: restart it.
 
 The harness list is the harnesses of the Omnigent server's built-in
 agents, the same list the Omnigent web UI shows. `status` is `ready`,
