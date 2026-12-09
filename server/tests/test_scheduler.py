@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 from open_crypto_agent.agents import AgentError, AgentInfo, Schedule
-from open_crypto_agent.scheduler import Scheduler, wake_message
+from open_crypto_agent.scheduler import Scheduler, read_steps, wake_message
 
 pytestmark = pytest.mark.anyio
+
+AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 
 
 @pytest.fixture
@@ -147,3 +150,36 @@ def test_wake_message_says_the_interval() -> None:
     text = wake_message(agent("w1", schedule=Schedule(enabled=True, every=1)), 0)
     assert "every 1 minute," in text
     assert '"Scheduled runs"' in text
+
+
+def test_wake_message_has_the_steps() -> None:
+    text = wake_message(agent("w1"), 0, "# Steps\n\n1. Check.\n")
+    head, steps = text.split("\n\n", 1)
+    assert head.startswith("[Scheduled run]")
+    assert "Follow the steps below." in head
+    assert "Your agent id is w1." in head
+    assert steps == "# Steps\n\n1. Check.\n"
+
+
+def test_every_built_in_role_has_steps() -> None:
+    for role in ("coordinator", "research", "worker"):
+        steps = read_steps(AGENTS_DIR, role)
+        assert steps, role
+        assert steps.startswith("# Scheduled run"), role
+    assert read_steps(AGENTS_DIR, "no-such-role") is None
+    assert read_steps(None, "worker") is None
+
+
+async def test_sends_the_steps_of_the_role(tmp_path: Path) -> None:
+    (tmp_path / "worker").mkdir()
+    (tmp_path / "worker" / "SCHEDULED.md").write_text("1. Test one change.\n")
+    fake = Agents(agent("w1"), agent("c1", role="custom"))
+    clock = Clock()
+    scheduler = Scheduler(lambda: fake, clock=clock, agents_dir=tmp_path)
+    await scheduler.tick()
+    clock.minutes(30)
+    await scheduler.tick()
+    sent = dict(fake.sent)
+    assert sent["w1"].endswith("\n\n1. Test one change.\n")
+    # A role with no steps gets the short message.
+    assert '"Scheduled runs"' in sent["c1"]

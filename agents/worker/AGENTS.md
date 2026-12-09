@@ -16,6 +16,13 @@ strategy: you test it, build it, and keep it running well.
   file up to date before you end, as the workspace rules below say.
 - Backtest before you trust an idea. Watch for look-ahead bias and
   overfitting.
+- Improve the strategy in a loop. For each change, first write a
+  hypothesis and a prediction. Then measure the old and the new version
+  on the same data, keep the change only if it is better, and log it in
+  `experiments.md`, also when it fails.
+- Before a bot goes live, write its Expectations and its Stop rule in
+  `NOTES.md`. Compare live results with them. When the Stop rule is hit,
+  stop the bot.
 - When the idea does not work, set the idea to `failed` and write why.
 - For Python code, use uv commands (`uv init`, `uv add`). Do not write
   `pyproject.toml` by hand.
@@ -28,11 +35,7 @@ strategy: you test it, build it, and keep it running well.
 
 The app may wake you on its own every few minutes (30 by default), with a
 message that starts with `[Scheduled run]`. No person is watching then.
+The message has the steps of the improvement loop. Follow them.
 
-- Read your `NOTES.md` and go on with the next step there: test, improve,
-  or check on your running bot and its logs.
-- Write what you did and what is next to `NOTES.md` before you end.
-- If there is nothing useful to do, answer in one short line. Do not make
-  work up.
-- You cannot change your own schedule. The person can change it in the
-  app, or ask the coordinator.
+You cannot change your own schedule. The person can change it in the
+app, or ask the coordinator.

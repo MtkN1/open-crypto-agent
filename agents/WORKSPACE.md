@@ -18,6 +18,7 @@ knowledge/              What we know about crypto and markets
 strategies/
   <name>/               The code of one strategy. One worker owns it
     NOTES.md            The worker's memory for this strategy
+    experiments.md      Every change tried, and its result
 agents/
   <name>/               The person's own agent, besides the built-in ones
 ```
@@ -35,8 +36,10 @@ file when you learn something new. Fix it when it is wrong.
 ### knowledge/policy.md
 
 What the person wants: which markets, how much money and risk, and how much
-they leave to agents. The coordinator writes it with the person. Other
-agents read it and follow it. Only change it when the person asks.
+they leave to agents. Write the goal as a number to make large (like net
+profit over 7 days) and the limits (like the most money to lose). The
+coordinator writes it with the person. Other agents read it and follow
+it. Only change it when the person asks.
 
 ## knowledge/ideas/
 
@@ -87,16 +90,25 @@ end. Keep these sections:
   conditions.
 - **Progress**: what was done, with dates, newest first.
 - **Next steps**: what the next session should do first.
+- **Expectations**: written before the bot goes live. Net profit per day,
+  trades per day, worst drawdown, and signs that it works or is broken.
+- **Stop rule**: when to stop the bot, like a loss limit, or profit below
+  half of the Expectations for a week.
 
 Keep it short. Move findings that help other strategies to `knowledge/`.
 
+### strategies/\<name\>/experiments.md
+
+The log of the improvement loop, newest first. One entry for each change
+tried: hypothesis, prediction, test, result, and decision (kept or
+reverted). Keep failed tries, so nobody tries them again.
+
 ## agents/
 
-The person's own agents. Open Crypto Agent has built-in agents (the
-coordinator, research, and workers). Here the person can add more agents of
-their own, for example one that watches a trader on X. Each agent is one
-folder, in the same form as the built-in agents in the Open Crypto Agent
-repository. Do not change these folders unless the person asks.
+The person's own agents, besides the built-in ones, for example one that
+watches a trader on X. Each agent is one folder, in the same form as the
+built-in agents in the Open Crypto Agent repository. Do not change these
+folders unless the person asks.
 
 ## How agents work together
 
@@ -111,7 +123,8 @@ the workspace.
   idea without asking the person first. The number of workers has a limit.
   When the limit is reached, leave the idea as a `seed`.
 - **A worker** owns one idea and one strategy folder. It tests the idea,
-  builds the strategy, and keeps `NOTES.md` and the idea file up to date.
+  builds the strategy, and improves it in a loop. Research reviews the
+  results, because a worker does not grade itself.
 
 ## Do not
 
