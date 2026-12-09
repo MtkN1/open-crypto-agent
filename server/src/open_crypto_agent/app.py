@@ -25,14 +25,17 @@ from open_crypto_agent.agents import (
     MessageDone,
     Model,
     NoAgentError,
+    Schedule,
     StatusChanged,
     TextDelta,
     check_role,
+    default_schedule,
 )
 from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
 from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
+from open_crypto_agent.scheduler import Scheduler
 from open_crypto_agent.secrets_store import (
     KINDS,
     NoSecretError,
@@ -64,17 +67,22 @@ class AgentService(Protocol):
     async def models(self, harness: str) -> list[Model]: ...
     async def list_all(self, role: str | None = None) -> list[AgentInfo]: ...
     async def get(self, agent_id: str) -> AgentInfo: ...
-    async def create(
+    async def create(  # noqa: PLR0913 - optional choices.
         self,
         role: str,
         harness: str,
         model: str | None,
         name: str,
         effort: str | None = None,
+        *,
+        schedule: Schedule | None = None,
     ) -> AgentInfo: ...
     async def rename(self, agent_id: str, name: str) -> AgentInfo: ...
     async def set_model(self, agent_id: str, model: str | None) -> AgentInfo: ...
     async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo: ...
+    async def set_schedule(
+        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
+    ) -> AgentInfo: ...
     async def delete(self, agent_id: str) -> None: ...
     async def messages(self, agent_id: str) -> list[ChatMessage]: ...
     async def send(self, agent_id: str, text: str) -> str: ...
@@ -92,8 +100,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     <folder>`` sets them before the app starts.
 
     Without a test, this also opens the secrets and the bots, makes the
-    workspace a Git repository, and backs it up every
-    :data:`BACKUP_INTERVAL` seconds.
+    workspace a Git repository, backs it up every
+    :data:`BACKUP_INTERVAL` seconds, and wakes agents on their schedule
+    (see ``scheduler.py``).
     """
     max_workers = getattr(app.state, "max_workers", DEFAULT_MAX_WORKERS)
     # A new MCP server each time the app starts: its session manager runs
@@ -125,6 +134,7 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
     except BackupError as error:
         log.warning("the workspace is not a Git repository: %s", error)
     backups = asyncio.create_task(_back_up_often(app))
+    scheduled_runs = asyncio.create_task(Scheduler(lambda: app.state.agents).run())
     url = DEFAULT_OMNIGENT_URL
     port = getattr(app.state, "port", DEFAULT_PORT)
     async with OmnigentClient(base_url=url) as client:
@@ -139,9 +149,10 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
         try:
             yield
         finally:
-            backups.cancel()
-            with suppress(asyncio.CancelledError):
-                await backups
+            for task in (backups, scheduled_runs):
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
             await agents.aclose()
 
 
@@ -209,6 +220,18 @@ class ModelOut(BaseModel):
     efforts: list[str]
 
 
+class ScheduleOut(BaseModel):
+    enabled: bool
+    every_minutes: int
+
+
+class ScheduleIn(BaseModel):
+    """Send only what changes."""
+
+    enabled: bool | None = None
+    every_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
+
+
 class AgentOut(BaseModel):
     id: str
     role: str
@@ -218,6 +241,15 @@ class AgentOut(BaseModel):
     effort: str | None
     status: str
     created_at: int
+    schedule: ScheduleOut
+
+
+def _agent_out(info: AgentInfo) -> AgentOut:
+    data = asdict(info)
+    data["schedule"] = ScheduleOut(
+        enabled=info.schedule.enabled, every_minutes=info.schedule.every
+    )
+    return AgentOut(**data)
 
 
 class CreateIn(BaseModel):
@@ -226,6 +258,8 @@ class CreateIn(BaseModel):
     model: str | None = None
     effort: str | None = None
     name: str = Field(min_length=1, max_length=100)
+    schedule: ScheduleIn | None = None
+    """Leave it out for the default of the role."""
 
 
 class UpdateIn(BaseModel):
@@ -237,6 +271,7 @@ class UpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     model: str | None = None
     effort: str | None = None
+    schedule: ScheduleIn | None = None
 
 
 class MessageOut(BaseModel):
@@ -279,27 +314,36 @@ async def list_agents(request: Request, role: str | None = None) -> list[AgentOu
     if role is not None:
         check_role(role)
     agents = await _service(request).list_all(role)
-    return [AgentOut(**asdict(a)) for a in agents]
+    return [_agent_out(a) for a in agents]
 
 
 @app.post("/api/agents", status_code=201)
 async def create_agent(body: CreateIn, request: Request) -> AgentOut:
     """Create an agent with a role, a harness, a name, and maybe a model and effort."""
+    schedule = None
+    if body.schedule is not None:
+        default = default_schedule(body.role)
+        schedule = Schedule(
+            enabled=default.enabled
+            if body.schedule.enabled is None
+            else body.schedule.enabled,
+            every=body.schedule.every_minutes or default.every,
+        )
     info = await _service(request).create(
-        body.role, body.harness, body.model, body.name, body.effort
+        body.role, body.harness, body.model, body.name, body.effort, schedule=schedule
     )
-    return AgentOut(**asdict(info))
+    return _agent_out(info)
 
 
 @app.get("/api/agents/{agent_id}")
 async def get_agent(agent_id: str, request: Request) -> AgentOut:
     """Return one agent."""
-    return AgentOut(**asdict(await _service(request).get(agent_id)))
+    return _agent_out(await _service(request).get(agent_id))
 
 
 @app.patch("/api/agents/{agent_id}")
 async def update_agent(agent_id: str, body: UpdateIn, request: Request) -> AgentOut:
-    """Rename an agent, or change its model or reasoning effort."""
+    """Rename an agent, or change its model, reasoning effort, or schedule."""
     service = _service(request)
     info = await service.get(agent_id)
     if body.name is not None:
@@ -308,7 +352,13 @@ async def update_agent(agent_id: str, body: UpdateIn, request: Request) -> Agent
         info = await service.set_model(agent_id, body.model)
     if "effort" in body.model_fields_set:
         info = await service.set_effort(agent_id, body.effort)
-    return AgentOut(**asdict(info))
+    if body.schedule is not None:
+        info = await service.set_schedule(
+            agent_id,
+            enabled=body.schedule.enabled,
+            every=body.schedule.every_minutes,
+        )
+    return _agent_out(info)
 
 
 @app.delete("/api/agents/{agent_id}", status_code=204)

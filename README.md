@@ -169,7 +169,8 @@ The app does not create anything when it starts. The web client:
    input is turned off and a "New coordinator" button is shown.
 2. on "New agent", shows the roles, the harnesses (`GET /api/harnesses`),
    and their models (`GET /api/harnesses/{harness}/models`), and lets the
-   person pick a role, a harness, a model, a reasoning effort, and a name.
+   person pick a role, a harness, a model, a reasoning effort, scheduled
+   runs, and a name.
    Without a coordinator, the role starts as coordinator.
 3. creates the agent with `POST /api/agents`.
 4. then chats with it. The URL has the agent id (`/c/<id>`).
@@ -208,6 +209,44 @@ They have the same rights as the person who runs the app, so they can use
 `aws`, `gcloud`, `gh`, and `git push` with the person's login. This is on
 purpose: the agents work on their own. Run the app only as a user whose
 files and logins you are fine to give to the agents.
+
+### Scheduled runs
+
+The app can wake an agent on its own, so research agents and workers go on
+with their work while nobody is watching. When an agent's schedule is on,
+the app sends it a short message every few minutes, in its own chat:
+
+```
+[Scheduled run] 2026-12-09 17:30 JST. This message comes every 30 minutes, ...
+```
+
+The agent then goes on with its work, as the "Scheduled runs" part of its
+`AGENTS.md` says. It stays in the same chat, so it keeps its context.
+
+- New research agents and workers have it **on, every 30 minutes**. New
+  coordinators have it off. You can pick another choice in "New agent".
+- Change it later with the timer menu at the top of the chat. Turning it
+  off keeps the minutes, so turning it on again comes back to them. The
+  sidebar shows a timer next to the agents that have it on.
+- Agents can change it too: ask the coordinator or a research agent (they
+  use the `set_schedule` MCP tool).
+- If the agent is still busy (`running` or `waiting`) at that time, the run
+  is skipped. The next run comes one interval later.
+- The schedule is kept in the agent's Omnigent session labels
+  (`oca.schedule` and `oca.schedule.every`), so it stays when the app
+  restarts. The time of the last run is not kept: after the app starts,
+  the first run of each agent comes one full interval later.
+- The interval is 1 to 1440 minutes.
+
+Why 30 minutes: Claude Code keeps the prompt cache of the main chat for one
+hour on a Claude subscription (five minutes with an API key, unless you set
+`promptCacheTtl` to `1h`). A run every 30 minutes stays inside the hour, so
+each run reads the chat from the cache.
+See [Prompt caching](https://code.claude.com/docs/en/prompt-caching).
+
+The app does this itself, not with Omnigent's own scheduled tasks. The app
+can skip a run while the agent is busy, and it needs nothing more from
+Omnigent than sending a message.
 
 ### Secrets, bots, and backups
 
@@ -254,9 +293,10 @@ the agent's `config.yaml` as `open_crypto_agent`, with the URL
 
 | Tool | What it does |
 | --- | --- |
-| `list_agents` | The agents, with id, role, name, harness, and status. `role` filters |
+| `list_agents` | The agents, with id, role, name, harness, status, and schedule. `role` filters |
 | `list_harnesses` | The harnesses, and if each one is ready |
-| `create_agent` | Create a research agent or a worker, with an optional first message. Agents cannot create coordinators |
+| `create_agent` | Create a research agent or a worker, with an optional first message, and `scheduled` and `every_minutes` for scheduled runs. Agents cannot create coordinators |
+| `set_schedule` | Turn an agent's scheduled runs on or off, or change `every_minutes` |
 | `send_to_agent` | Send a message to an agent. It does not wait for the answer |
 | `read_agent` | The status and the last messages of an agent |
 
@@ -275,9 +315,9 @@ does not work from other machines, even with `--host 0.0.0.0`.
 | `GET` | `/api/harnesses` | Harnesses you can pick, with their status on the host |
 | `GET` | `/api/harnesses/{harness}/models` | Models for a harness. Empty if the harness cannot list them |
 | `GET` | `/api/agents` | All agents, newest first. `?role=worker` keeps one role. `model` is always `null` here |
-| `POST` | `/api/agents` | Create one: `{"role": "...", "harness": "...", "name": "...", "model": "...", "effort": "..."}`. `model` and `effort` are optional |
+| `POST` | `/api/agents` | Create one: `{"role": "...", "harness": "...", "name": "...", "model": "...", "effort": "...", "schedule": {"enabled": true, "every_minutes": 30}}`. `model`, `effort`, and `schedule` (and each of its fields) are optional. Without them, the agent gets the default of its role |
 | `GET` | `/api/agents/{id}` | One agent, with its model |
-| `PATCH` | `/api/agents/{id}` | Rename, or change the model or the effort: send any of `{"name": "...", "model": "...", "effort": "..."}`. `null` for `model` or `effort` uses the harness default |
+| `PATCH` | `/api/agents/{id}` | Rename, or change the model, the effort, or the schedule: send any of `{"name": "...", "model": "...", "effort": "...", "schedule": {"enabled": false, "every_minutes": 60}}`. `null` for `model` or `effort` uses the harness default. Send only the schedule fields that change |
 | `DELETE` | `/api/agents/{id}` | Delete it and its chat for good. Returns `204` |
 | `GET` | `/api/agents/{id}/messages` | The chat history, oldest first |
 | `POST` | `/api/agents/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
@@ -322,7 +362,7 @@ change a running `claude-native` terminal; it applies the next time the
 terminal starts.
 
 An agent looks like
-`{"id": "...", "role": "coordinator", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784}`.
+`{"id": "...", "role": "coordinator", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784, "schedule": {"enabled": false, "every_minutes": 30}}`.
 
 A message looks like
 `{"id": "...", "role": "user", "text": "...", "created_at": 1796746784}`.

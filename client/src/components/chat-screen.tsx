@@ -3,6 +3,7 @@ import { ArrowUpIcon, CircleAlertIcon, PlusIcon } from "lucide-react"
 import { Streamdown } from "streamdown"
 
 import { HarnessIcon } from "@/components/harness-icon"
+import { ScheduleSelect } from "@/components/schedule-select"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,6 +41,7 @@ import {
   type Agent,
   type Harness,
   type Model,
+  type Schedule,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
@@ -272,6 +274,10 @@ function AgentHeader({
     )
   }
 
+  async function changeSchedule(schedule: Schedule) {
+    onChange(await updateAgent(agent.id, { schedule }))
+  }
+
   async function changeEffort(value: string) {
     onChange(
       await updateAgent(agent.id, {
@@ -294,6 +300,12 @@ function AgentHeader({
       )}
       <span className="text-xs text-muted-foreground">{status}</span>
       <div className="ml-auto flex items-center gap-2">
+        <ScheduleSelect
+          value={agent.schedule}
+          onChange={changeSchedule}
+          size="sm"
+          align="end"
+        />
         <Select value={current} onValueChange={change}>
           <SelectTrigger size="sm" aria-label="Model">
             <SelectValue />

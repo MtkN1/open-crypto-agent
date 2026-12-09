@@ -3,6 +3,7 @@ import {
   KeyRoundIcon,
   PencilIcon,
   PlusIcon,
+  TimerIcon,
   Trash2Icon,
 } from "lucide-react"
 
@@ -18,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { Agent, Role } from "@/lib/api"
 import { harnessInfo } from "@/lib/harnesses"
 import { ROLE_INFO, ROLES } from "@/lib/roles"
+import { intervalLabel } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
 
 /**
@@ -188,6 +190,16 @@ function SidebarItem({
           <span className="size-4 shrink-0" />
         )}
         <span className="truncate">{agent.name}</span>
+        {agent.schedule.enabled && (
+          <TimerIcon
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-label={intervalLabel(agent.schedule.every_minutes)}
+          >
+            <title>
+              Scheduled runs: {intervalLabel(agent.schedule.every_minutes)}
+            </title>
+          </TimerIcon>
+        )}
       </a>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

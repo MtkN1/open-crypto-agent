@@ -20,6 +20,15 @@ export type Model = {
 
 export type Role = "coordinator" | "research" | "worker"
 
+/**
+ * When the app wakes the agent on its own. When `enabled`, the app sends
+ * it a message every `every_minutes`, unless it is still busy.
+ */
+export type Schedule = {
+  enabled: boolean
+  every_minutes: number
+}
+
 export type Agent = {
   id: string
   role: Role
@@ -31,6 +40,7 @@ export type Agent = {
   effort: string | null
   status: string
   created_at: number
+  schedule: Schedule
 }
 
 export type ChatMessage = {
@@ -95,6 +105,8 @@ export function createAgent(input: {
   model: string | null
   effort: string | null
   name: string
+  /** Leave it out for the default of the role. */
+  schedule?: Partial<Schedule>
 }): Promise<Agent> {
   return request("/api/agents", {
     method: "POST",
@@ -108,7 +120,12 @@ export function createAgent(input: {
  */
 export function updateAgent(
   id: string,
-  changes: { name?: string; model?: string | null; effort?: string | null }
+  changes: {
+    name?: string
+    model?: string | null
+    effort?: string | null
+    schedule?: Partial<Schedule>
+  }
 ): Promise<Agent> {
   return request(agentPath(id), {
     method: "PATCH",

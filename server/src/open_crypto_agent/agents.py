@@ -27,6 +27,21 @@ ROLES = ("coordinator", "research", "worker")
 
 ROLE_LABEL_KEY = "oca.role"
 HARNESS_LABEL_KEY = "oca.harness"
+SCHEDULE_LABEL_KEY = "oca.schedule"
+"""``on`` or ``off``: whether the app wakes the agent on a schedule."""
+EVERY_LABEL_KEY = "oca.schedule.every"
+"""Minutes between two scheduled runs, like ``30``."""
+
+DEFAULT_EVERY = 30
+"""Minutes between two scheduled runs, when nobody picks a number."""
+MIN_EVERY = 1
+MAX_EVERY = 24 * 60
+
+SCHEDULED_ROLES = ("research", "worker")
+"""The roles whose new agents have the schedule on by default.
+
+The coordinator talks with the person, so its schedule starts off.
+"""
 
 WORKSPACE_FILE = "WORKSPACE.md"
 """The workspace rules in ``agents/``. The app adds them to every role's prompt."""
@@ -94,6 +109,50 @@ class Model:
 
 
 @dataclass(frozen=True)
+class Schedule:
+    """When the app wakes an agent on its own.
+
+    When ``enabled``, the app sends the agent a message every ``every``
+    minutes, unless the agent is still busy. The app keeps the schedule in
+    the agent's Omnigent session labels, so it stays when the app restarts.
+    """
+
+    enabled: bool = False
+    every: int = DEFAULT_EVERY
+
+
+def check_every(every: int) -> None:
+    """Raise :class:`AgentError` if ``every`` minutes is out of range."""
+    if not MIN_EVERY <= every <= MAX_EVERY:
+        msg = f"every must be {MIN_EVERY} to {MAX_EVERY} minutes, not {every}"
+        raise AgentError(msg)
+
+
+def default_schedule(role: str) -> Schedule:
+    """Return the schedule a new agent of ``role`` gets."""
+    return Schedule(enabled=role in SCHEDULED_ROLES)
+
+
+def schedule_from_labels(labels: dict[str, str]) -> Schedule:
+    """Read a schedule from session labels. No labels means off."""
+    try:
+        every = int(labels.get(EVERY_LABEL_KEY, DEFAULT_EVERY))
+    except ValueError:
+        every = DEFAULT_EVERY
+    if not MIN_EVERY <= every <= MAX_EVERY:
+        every = DEFAULT_EVERY
+    return Schedule(enabled=labels.get(SCHEDULE_LABEL_KEY) == "on", every=every)
+
+
+def schedule_labels(schedule: Schedule) -> dict[str, str]:
+    """Return the session labels for ``schedule``."""
+    return {
+        SCHEDULE_LABEL_KEY: "on" if schedule.enabled else "off",
+        EVERY_LABEL_KEY: str(schedule.every),
+    }
+
+
+@dataclass(frozen=True)
 class AgentInfo:
     """One agent: an Omnigent session with a role.
 
@@ -108,6 +167,7 @@ class AgentInfo:
     status: str
     created_at: int
     effort: str | None = None
+    schedule: Schedule = Schedule()
 
 
 @dataclass(frozen=True)
@@ -510,6 +570,7 @@ class Agents:
                 status=item.status,
                 created_at=item.created_at,
                 effort=item.reasoning_effort,
+                schedule=schedule_from_labels(item.labels),
             )
             for item in sessions
             if (item_role := item.labels.get(ROLE_LABEL_KEY)) in ROLES
@@ -538,21 +599,28 @@ class Agents:
             status=session.status,
             created_at=session.created_at,
             effort=session.reasoning_effort,
+            schedule=schedule_from_labels(session.labels),
         )
 
-    async def create(
+    async def create(  # noqa: PLR0913 - optional choices.
         self,
         role: str,
         harness: str,
         model: str | None,
         name: str,
         effort: str | None = None,
+        *,
+        schedule: Schedule | None = None,
     ) -> AgentInfo:
         """Create an agent of ``role`` on ``harness``, named ``name``.
 
         ``model`` and ``effort`` are ``None`` for the harness default.
+        ``schedule`` is ``None`` for the default of the role
+        (see :func:`default_schedule`).
         """
         check_role(role)
+        schedule = schedule or default_schedule(role)
+        check_every(schedule.every)
         known = {h.id for h in await self.harnesses()}
         if harness not in known:
             msg = f"unknown harness {harness!r}"
@@ -563,7 +631,11 @@ class Agents:
         session = await self._client.sessions.create_from_agent_id(
             omnigent_agent_id,
             title=name,
-            labels={ROLE_LABEL_KEY: role, HARNESS_LABEL_KEY: harness},
+            labels={
+                ROLE_LABEL_KEY: role,
+                HARNESS_LABEL_KEY: harness,
+                **schedule_labels(schedule),
+            },
             workspace=self._workspace,
             host_id=host_id,
             # Set before the harness starts, so a native terminal like
@@ -630,6 +702,22 @@ class Agents:
         await self._client.sessions.set_reasoning_effort(
             agent_id, reasoning_effort=effort
         )
+        return await self.get(agent_id)
+
+    async def set_schedule(
+        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
+    ) -> AgentInfo:
+        """Turn the schedule on or off, or change its minutes.
+
+        ``None`` keeps what the agent has now.
+        """
+        info = await self.get(agent_id)
+        schedule = Schedule(
+            enabled=info.schedule.enabled if enabled is None else enabled,
+            every=info.schedule.every if every is None else every,
+        )
+        check_every(schedule.every)
+        await self._client.sessions.set_labels(agent_id, schedule_labels(schedule))
         return await self.get(agent_id)
 
     async def delete(self, agent_id: str) -> None:
