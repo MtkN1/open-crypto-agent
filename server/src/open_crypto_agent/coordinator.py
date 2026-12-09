@@ -4,6 +4,7 @@ You can have many. Each one runs on one harness and is one long chat.
 """
 
 import io
+import re
 import tarfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -185,6 +186,27 @@ def _content_text(content: object) -> str:
     return "".join(texts)
 
 
+# Notes Omnigent writes into the chat as user messages, such as
+# "[System: model changed to ...]" or "[Request interrupted by user]".
+_NOTE = re.compile(r"^\[(System: .+|Request interrupted by user[^\]]*)\]$", re.DOTALL)
+
+
+def _is_person_text(data: dict[str, Any], text: str) -> bool:
+    """Tell a message the person wrote from a note Omnigent wrote.
+
+    Messages sent through the API have ``user_authored``. Harnesses that
+    run a native terminal, like ``claude-native``, copy the person's
+    message from the terminal without that flag, so the rest is decided
+    the way the Omnigent web UI does it: hide ``is_meta`` context and
+    Omnigent's own notes, and show everything else.
+    """
+    if data.get("user_authored") is True:
+        return True
+    if data.get("is_meta") is True:
+        return False
+    return _NOTE.match(text.strip()) is None
+
+
 def item_to_message(item: dict[str, Any]) -> ChatMessage | None:
     """Turn one Omnigent session item into a chat message.
 
@@ -198,12 +220,8 @@ def item_to_message(item: dict[str, Any]) -> ChatMessage | None:
         return None
     if item.get("type") == "message":
         role = data.get("role")
-        # Omnigent also stores notes it writes itself as user messages, such
-        # as "[System: model changed to ...]". Only show what the person wrote.
-        shown = role == "assistant" or (
-            role == "user" and data.get("user_authored") is True
-        )
         text = _content_text(data.get("content"))
+        shown = role == "assistant" or (role == "user" and _is_person_text(data, text))
         if not shown or not text:
             return None
         return ChatMessage(id=item_id, role=role, text=text, created_at=created)

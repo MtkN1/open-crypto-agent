@@ -104,7 +104,10 @@ export function ChatScreen({
       if (id === null) return
       const itemId = await sendMessage(id, text)
       const message: ChatMessage = {
-        id: itemId,
+        // Native terminal harnesses (like claude-native) return no id.
+        // Show the message with a local id until the history is loaded
+        // again when the turn ends.
+        id: itemId || `local-${crypto.randomUUID()}`,
         role: "user",
         text,
         created_at: null,

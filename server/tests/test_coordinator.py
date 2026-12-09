@@ -142,9 +142,26 @@ def test_error_item_is_an_error_message() -> None:
     )
 
 
+def test_native_user_message_without_flag_is_shown() -> None:
+    # claude-native copies the message from its terminal without
+    # user_authored.
+    data = {"role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+    assert item_to_message({"id": "u", "type": "message", "data": data}) == (
+        ChatMessage(id="u", role="user", text="hi")
+    )
+
+
 def test_other_items_are_hidden() -> None:
-    note = {"role": "user", "content": "[System: model changed to x]"}
-    assert item_to_message({"id": "n", "type": "message", "data": note}) is None
+    for text in [
+        "[System: model changed to x]",
+        "[System: model reset to the agent default]",
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ]:
+        note = {"role": "user", "content": text}
+        assert item_to_message({"id": "n", "type": "message", "data": note}) is None
+    meta = {"role": "user", "content": "context", "is_meta": True}
+    assert item_to_message({"id": "m", "type": "message", "data": meta}) is None
     assert item_to_message({"id": "t", "type": "function_call", "data": {}}) is None
     system = {"id": "s", "type": "message", "data": {"role": "system", "content": "x"}}
     assert item_to_message(system) is None
