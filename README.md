@@ -50,7 +50,7 @@ folder does not exist, the app stops with an error.
 
 The agents keep ideas, findings, and strategies in the workspace as plain
 files. [`agents/WORKSPACE.md`](agents/WORKSPACE.md) tells them how: what
-goes in `knowledge/`, `knowledge/ideas/`, `strategies/`, and `app/`, and
+goes in `knowledge/`, `knowledge/ideas/`, `strategies/`, and `agents/` (your own agents), and
 how agents work together through these files. You can read and change the
 files by hand too.
 

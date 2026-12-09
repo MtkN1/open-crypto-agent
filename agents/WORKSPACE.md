@@ -18,7 +18,8 @@ knowledge/              What we know about crypto and markets
 strategies/
   <name>/               The code of one strategy. One worker owns it
     NOTES.md            The worker's memory for this strategy
-app/                    Settings for running Open Crypto Agent here
+agents/
+  <name>/               The person's own agent, besides the built-in ones
 ```
 
 Use short, lowercase names with dashes, like `funding-rate-carry`. An idea
@@ -89,10 +90,13 @@ end. Keep these sections:
 
 Keep it short. Move findings that help other strategies to `knowledge/`.
 
-## app/
+## agents/
 
-Settings for running Open Crypto Agent in this workspace. Do not change
-them unless the person asks.
+The person's own agents. Open Crypto Agent has built-in agents (the
+coordinator, research, and workers). Here the person can add more agents of
+their own, for example one that watches a trader on X. Each agent is one
+folder, in the same form as the built-in agents in the Open Crypto Agent
+repository. Do not change these folders unless the person asks.
 
 ## How agents work together
 
@@ -112,5 +116,6 @@ the workspace.
 ## Do not
 
 - Do not add `AGENTS.md`, `CLAUDE.md`, or other agent instruction files to
-  the workspace. Your instructions come from the app.
+  the top of the workspace or to `knowledge/` and `strategies/`. Your
+  instructions come from the app. Agent definitions go only in `agents/`.
 - Do not write API keys, passwords, or other secrets in the workspace.
