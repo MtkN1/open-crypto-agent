@@ -25,19 +25,6 @@ import { cn } from "@/lib/utils"
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 
-/** Venues we know, with the kind of secret each one uses. */
-const VENUES: Record<string, string> = {
-  binance: "exchange",
-  bybit: "exchange",
-  kraken: "exchange",
-  gate: "exchange",
-  mexc: "exchange",
-  okx: "exchange-passphrase",
-  bitget: "exchange-passphrase",
-  kucoin: "exchange-passphrase",
-  hyperliquid: "wallet",
-}
-
 const FIELD_LABELS: Record<string, string> = {
   api_key: "API key",
   api_secret: "API secret",
@@ -189,7 +176,6 @@ function SecretForm({
   function changeVenue(next: string) {
     setVenue(next)
     const key = next.trim().toLowerCase()
-    if (VENUES[key]) setKindId(VENUES[key])
     if (!nameTouched) {
       const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
       setName(slug ? `${slug}-main` : "")
@@ -227,22 +213,6 @@ function SecretForm({
   return (
     <form onSubmit={save} className="flex flex-col gap-3 border-t pt-4">
       <div className="flex flex-col gap-2">
-        <Label htmlFor="secret-venue">Exchange or chain</Label>
-        <Input
-          id="secret-venue"
-          list="secret-venues"
-          placeholder="binance, okx, hyperliquid, ..."
-          autoComplete="off"
-          value={venue}
-          onChange={(e) => changeVenue(e.target.value)}
-        />
-        <datalist id="secret-venues">
-          {Object.keys(VENUES).map((v) => (
-            <option key={v} value={v} />
-          ))}
-        </datalist>
-      </div>
-      <div className="flex flex-col gap-2">
         <Label id="secret-kind-label">Kind</Label>
         <RadioGroup
           aria-labelledby="secret-kind-label"
@@ -271,6 +241,16 @@ function SecretForm({
             </label>
           ))}
         </RadioGroup>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="secret-venue">Exchange or chain</Label>
+        <Input
+          id="secret-venue"
+          placeholder="For example: binance"
+          autoComplete="off"
+          value={venue}
+          onChange={(e) => changeVenue(e.target.value)}
+        />
       </div>
       {kind.fields.map((field) => (
         <div key={field.name} className="flex flex-col gap-2">
