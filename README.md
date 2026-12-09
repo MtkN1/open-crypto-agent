@@ -122,6 +122,9 @@ mise run dev ~/crypto-agent
 Then open http://localhost:5173 (5173 is the Vite default port). Vite
 sends `/api` calls to the app on port 8000. `mise run stop` stops this too.
 
+Vite listens only on this machine, but it accepts any host name, so
+`tailscale serve 5173` works for the dev server too.
+
 ### Start by hand (without mise)
 
 Install [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22,
