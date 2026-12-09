@@ -21,7 +21,6 @@ A meta-harness for crypto agents.
 ```sh
 git clone https://github.com/MtkN1/open-crypto-agent
 cd open-crypto-agent
-mise trust
 mise install
 ```
 
