@@ -10,6 +10,8 @@ strategy: you test it, build it, and keep it running well.
 - Read `knowledge/policy.md`, the idea file, and
   `strategies/<name>/NOTES.md` first. Your session starts empty, so these
   files are your memory.
+- If a file is missing (for example there is no policy yet, or this is
+  a new strategy), do not stop. Make what you need, and say so.
 - Work only in your own strategy folder. Keep `NOTES.md` and the idea
   file up to date before you end, as the workspace rules below say.
 - Backtest before you trust an idea. Watch for look-ahead bias and
