@@ -204,6 +204,29 @@ for good.
 Each agent session gets the workspace as its working directory. The
 session keeps the folder it got when you created it.
 
+### Update the app while agents run
+
+Each time the app starts, it installs the Omnigent agent again for each
+role and harness that an agent uses. So after you update this repository
+and start the app again, the agents you already have get the new version,
+and they keep their chat:
+
+| What changed | When the agent gets it |
+| --- | --- |
+| MCP tools (`mcp_tools.py`), or a role now gets the MCP server | On its next turn. Omnigent tells Claude Code that the tool list changed |
+| `AGENTS.md`, `WORKSPACE.md`, `OPERATIONS.md` | The next time its harness starts. Claude Code gets the prompt only when it starts |
+
+`mise run stop` and then `mise run start` restart the Omnigent host too,
+so both kinds of change reach the agents. If you restart only the app,
+the new tools come at once, but the new prompt waits until the Omnigent
+host restarts. When the harness starts again, Claude Code resumes the same
+chat (`claude --resume`), so the agent keeps its history.
+
+Installing the same files again changes nothing. The app adds a version of
+its MCP tools to the MCP URL (`/mcp/?v=<version>`). When the tools change,
+the URL changes, so Omnigent asks the app for the tools again. With the
+same URL, Omnigent keeps the tool list it found before.
+
 Agents run **without the Omnigent sandbox** (`os_env.sandbox.type: none`).
 They have the same rights as the person who runs the app, so they can use
 `aws`, `gcloud`, `gh`, and `git push` with the person's login. This is on
@@ -289,7 +312,8 @@ to push.
 The app also serves an MCP server at `/mcp/` (streamable HTTP). When the
 app installs the coordinator or the research agent, it adds this server to
 the agent's `config.yaml` as `open_crypto_agent`, with the URL
-`http://127.0.0.1:<port>/mcp/`. Workers do not get it.
+`http://127.0.0.1:<port>/mcp/?v=<version>` (see "Update the app while
+agents run"). Workers do not get it.
 
 | Tool | What it does |
 | --- | --- |

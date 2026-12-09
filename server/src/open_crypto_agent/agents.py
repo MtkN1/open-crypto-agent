@@ -232,13 +232,14 @@ def agent_name(role: str, harness: str) -> str:
     return f"{role}-{harness}"
 
 
-def bundle_agent(
+def bundle_agent(  # noqa: PLR0913 - keyword-only settings.
     path: Path,
     role: str,
     harness: str,
     *,
     rules: Sequence[Path] = (),
     mcp_url: str | None = None,
+    mcp_version: str | None = None,
 ) -> bytes:
     """Pack the agent directory of ``role`` into a gzipped tarball.
 
@@ -253,6 +254,11 @@ def bundle_agent(
 
     If ``mcp_url`` is set, this adds the app's MCP server at that URL to
     ``config.yaml``. Then ``config.yaml`` must not have a ``tools`` block.
+    ``mcp_version`` (see :func:`~open_crypto_agent.mcp_tools.tools_version`)
+    goes in the URL as ``?v=<version>``. When the app's tools change, the
+    URL changes too, so Omnigent asks the server for its tools again and
+    gives the new tools to running sessions. With the same URL, Omnigent
+    keeps the tools it found before.
     """
     config_path = path / "config.yaml"
     if not config_path.is_file():
@@ -274,7 +280,8 @@ def bundle_agent(
         + NO_SANDBOX
     )
     if mcp_url:
-        config += f"\ntools:\n  {MCP_SERVER_KEY}:\n    type: mcp\n    url: {mcp_url}\n"
+        url = f"{mcp_url}?v={mcp_version}" if mcp_version else mcp_url
+        config += f"\ntools:\n  {MCP_SERVER_KEY}:\n    type: mcp\n    url: {url}\n"
     prompt_path = path / PROMPT_FILE
     prompt = prompt_path.read_text() if prompt_path.is_file() else ""
     for rule in rules:
@@ -456,6 +463,7 @@ class Agents:
     ``agents_dir`` is the ``agents/`` folder: one folder per role, and the
     shared ``WORKSPACE.md``. ``mcp_url`` is where the coordinator and
     research agents reach the app's MCP tools. ``None`` leaves them out.
+    ``mcp_version`` is the version of those tools (see :func:`bundle_agent`).
     """
 
     def __init__(  # noqa: PLR0913 - keyword-only settings.
@@ -466,11 +474,13 @@ class Agents:
         agents_dir: Path,
         workspace: str,
         mcp_url: str | None = None,
+        mcp_version: str | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = client
         self._agents_dir = agents_dir
         self._mcp_url = mcp_url
+        self._mcp_version = mcp_version
         self._workspace = workspace
         # omnigent-client has no calls for agents, hosts, model options, and
         # session titles, so this client calls those Omnigent routes directly.
@@ -656,6 +666,7 @@ class Agents:
                 self._agents_dir / OPERATIONS_FILE,
             ],
             mcp_url=self._mcp_url if role in MCP_ROLES else None,
+            mcp_version=self._mcp_version,
         )
         response = await self._http.post(
             "/v1/agents",
@@ -666,6 +677,29 @@ class Agents:
             msg = f"could not install the {role} agent: {status} {response.text}"
             raise AgentError(msg)
         return str(response.json()["id"])
+
+    async def update_installed(self) -> list[str]:
+        """Install again the Omnigent agents that the agents of this app use.
+
+        The app installs an Omnigent agent only when it creates an agent.
+        So after an update of this app (new MCP tools, a new ``AGENTS.md``),
+        the old agents would keep the old version. Omnigent gives the new
+        version to each session that uses the agent: new tools on its next
+        turn, and a new prompt the next time its harness starts.
+
+        Installing the same files again changes nothing. Returns the names
+        of the Omnigent agents, like ``coordinator-claude-native``.
+        """
+        pairs = sorted(
+            {
+                (agent.role, agent.harness)
+                for agent in await self.list_all()
+                if agent.harness is not None
+            }
+        )
+        for role, harness in pairs:
+            await self._install_agent(role, harness)
+        return [agent_name(role, harness) for role, harness in pairs]
 
     async def rename(self, agent_id: str, name: str) -> AgentInfo:
         """Rename an agent."""
