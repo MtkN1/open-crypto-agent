@@ -174,9 +174,14 @@ export function CreateAgentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form onSubmit={create} className="flex min-w-0 flex-col gap-4">
-          <DialogHeader>
+      {/* Keep the dialog inside a short window: the header and the footer
+          stay in place, and only the fields scroll. */}
+      <DialogContent className="flex max-h-[calc(100svh-2rem)] flex-col">
+        <form
+          onSubmit={create}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
+        >
+          <DialogHeader className="shrink-0 pr-6">
             <DialogTitle>New agent</DialogTitle>
             <DialogDescription>
               Pick what the agent does and the harness it runs on. You can
@@ -184,83 +189,85 @@ export function CreateAgentDialog({
               not the role or the harness.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="role">Role</Label>
-            <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-              <SelectTrigger id="role" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ROLES.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {ROLE_INFO[r].label}
-                    <span className="text-muted-foreground">
-                      {ROLE_INFO[r].note}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <HarnessPicker
-            harnesses={harnesses}
-            value={harness}
-            onChange={setHarness}
-            showMore={showMore}
-            onShowMoreChange={setShowMore}
-          />
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="name">Name</Label>
-            <Input
-              id="name"
-              value={name}
-              onChange={(event) => setTypedName(event.target.value)}
-              maxLength={100}
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="model">Model</Label>
-            <Select
-              value={model}
-              onValueChange={changeModel}
-              disabled={!harness}
-            >
-              <SelectTrigger id="model" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
-                {models.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                    <span className="text-muted-foreground">{m.id}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {efforts.length > 0 && (
+          <div className="-mx-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-0.5">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="effort">Reasoning effort</Label>
-              <Select value={effort} onValueChange={setEffort}>
-                <SelectTrigger id="effort" className="w-full">
+              <Label htmlFor="role">Role</Label>
+              <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+                <SelectTrigger id="role" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={DEFAULT_EFFORT}>
-                    Harness default
-                  </SelectItem>
-                  {efforts.map((e) => (
-                    <SelectItem key={e} value={e}>
-                      {effortLabel(e)}
+                  {ROLES.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {ROLE_INFO[r].label}
+                      <span className="text-muted-foreground">
+                        {ROLE_INFO[r].note}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-          )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
+            <HarnessPicker
+              harnesses={harnesses}
+              value={harness}
+              onChange={setHarness}
+              showMore={showMore}
+              onShowMoreChange={setShowMore}
+            />
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="name">Name</Label>
+              <Input
+                id="name"
+                value={name}
+                onChange={(event) => setTypedName(event.target.value)}
+                maxLength={100}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="model">Model</Label>
+              <Select
+                value={model}
+                onValueChange={changeModel}
+                disabled={!harness}
+              >
+                <SelectTrigger id="model" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+                  {models.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name}
+                      <span className="text-muted-foreground">{m.id}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {efforts.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="effort">Reasoning effort</Label>
+                <Select value={effort} onValueChange={setEffort}>
+                  <SelectTrigger id="effort" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={DEFAULT_EFFORT}>
+                      Harness default
+                    </SelectItem>
+                    {efforts.map((e) => (
+                      <SelectItem key={e} value={e}>
+                        {effortLabel(e)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </div>
+          <DialogFooter className="shrink-0">
             <Button
               type="submit"
               disabled={!harness || !name.trim() || creating}
@@ -314,8 +321,7 @@ function HarnessPicker({
         aria-labelledby="harness-label"
         value={value}
         onValueChange={onChange}
-        // Keep the dialog inside the window when every harness is shown.
-        className="-mx-1 flex max-h-[min(24rem,50svh)] min-w-0 flex-col gap-1.5 overflow-y-auto px-1 py-0.5"
+        className="flex min-w-0 flex-col gap-1.5"
       >
         {ready.map((h) => (
           <HarnessOption key={h.id} harness={h} checked={h.id === value} />
