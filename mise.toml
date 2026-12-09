@@ -2,6 +2,7 @@
 #
 #   mise install                 # install the tools below
 #   mise run start <folder>      # start everything; <folder> is the workspace
+#   mise run dev <folder>        # the same, with the Vite dev server
 #   mise run stop                # stop everything
 
 [tools]
@@ -15,10 +16,25 @@ description = "Install the Python and Node.js packages"
 run = ["uv sync", "pnpm install"]
 
 [tasks.start]
-description = "Start everything. The folder is where all agents work"
-usage = 'arg "<workspace>" help="The workspace folder. It must already exist"'
+description = "Build the web client and start everything"
+usage = '''
+arg "<workspace>" help="The workspace folder. It must already exist"
+flag "--host <host>" default="127.0.0.1" help="The address the app listens on, for example 0.0.0.0"
+'''
 depends = ["install"]
-run = 'uv run python -m open_crypto_agent.launch start "{{ usage.workspace }}"'
+run = [
+  "pnpm build",
+  'uv run python -m open_crypto_agent.launch start "{{ usage.workspace }}" --host "{{ usage.host }}"',
+]
+
+[tasks.dev]
+description = "Start everything, with the Vite dev server for the web client"
+usage = '''
+arg "<workspace>" help="The workspace folder. It must already exist"
+flag "--host <host>" default="127.0.0.1" help="The address the app listens on"
+'''
+depends = ["install"]
+run = 'uv run python -m open_crypto_agent.launch dev "{{ usage.workspace }}" --host "{{ usage.host }}"'
 
 [tasks.stop]
 description = "Stop everything"

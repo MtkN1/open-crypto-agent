@@ -1,12 +1,12 @@
 """Start and stop everything with pitchfork.
 
-``mise run start <folder>`` and ``mise run stop`` call this module. It works
-the same on Windows, macOS, and Linux.
+``mise run start``, ``mise run dev``, and ``mise run stop`` call this
+module. It works the same on Windows, macOS, and Linux.
 
 ``pitchfork.toml`` has the daemons that do not need the workspace: the
-Omnigent server, the Omnigent host, and the web client. The app needs the
-workspace, so this module starts it as a separate pitchfork daemon with the
-folder on its command line.
+Omnigent server, the Omnigent host, and the Vite dev server (``web``, only
+for ``dev``). The app needs the workspace, so this module starts it as a
+separate pitchfork daemon with the folder on its command line.
 """
 
 import shutil
@@ -22,9 +22,12 @@ from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # The order matters: each one needs the one before it.
-CONFIG_DAEMONS = ["omnigent", "omnigent-host", "web"]
+OMNIGENT_DAEMONS = ["omnigent", "omnigent-host"]
+WEB_DAEMON = "web"
 APP_DAEMON = "app"
-APP_READY_URL = "http://127.0.0.1:8000/openapi.json"
+APP_PORT = 8000
+DEFAULT_HOST = "127.0.0.1"
+WEB_URL = "http://localhost:5173"
 
 
 class LaunchError(Exception):
@@ -39,7 +42,18 @@ def pitchfork() -> str:
     return path
 
 
-def start_commands(pitchfork_bin: str, workspace: Path) -> list[list[str]]:
+def ready_url(host: str) -> str:
+    """Return the URL that answers once the app listens on ``host``."""
+    if host in {"0.0.0.0", "::"}:  # noqa: S104
+        host = "127.0.0.1"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"http://{host}:{APP_PORT}/openapi.json"
+
+
+def start_commands(
+    pitchfork_bin: str, workspace: Path, *, host: str, dev: bool
+) -> list[list[str]]:
     """Return the pitchfork commands that start everything, in order."""
     app_command = [
         sys.executable,
@@ -47,16 +61,21 @@ def start_commands(pitchfork_bin: str, workspace: Path) -> list[list[str]]:
         "open_crypto_agent",
         "--workspace",
         str(workspace),
+        "--host",
+        host,
+        "--port",
+        str(APP_PORT),
     ]
+    daemons = [*OMNIGENT_DAEMONS, WEB_DAEMON] if dev else OMNIGENT_DAEMONS
     return [
-        [pitchfork_bin, "start", *CONFIG_DAEMONS],
+        [pitchfork_bin, "start", *daemons],
         [
             pitchfork_bin,
             "run",
             APP_DAEMON,
             "--force",
             "--http",
-            APP_READY_URL,
+            ready_url(host),
             "--",
             *app_command,
         ],
@@ -64,8 +83,9 @@ def start_commands(pitchfork_bin: str, workspace: Path) -> list[list[str]]:
 
 
 def stop_commands(pitchfork_bin: str) -> list[list[str]]:
-    """Return the pitchfork command that stops everything."""
-    return [[pitchfork_bin, "stop", APP_DAEMON, *reversed(CONFIG_DAEMONS)]]
+    """Return the pitchfork commands that stop everything, one daemon each."""
+    daemons = [APP_DAEMON, WEB_DAEMON, *reversed(OMNIGENT_DAEMONS)]
+    return [[pitchfork_bin, "stop", daemon] for daemon in daemons]
 
 
 def run(commands: list[list[str]]) -> None:
@@ -82,30 +102,54 @@ cli = typer.Typer(
     no_args_is_help=True,
 )
 
+WorkspaceArg = Annotated[str, typer.Argument(help="The folder where all agents work.")]
+HostOption = Annotated[
+    str,
+    typer.Option(
+        help="The address the app listens on. Use 0.0.0.0 to open it to other "
+        "machines. The app has no login, so do this only on a network you trust."
+    ),
+]
 
-@cli.command()
-def start(
-    workspace: Annotated[str, typer.Argument(help="The folder where all agents work.")],
-) -> None:
-    """Start everything."""
+
+def _start(workspace: str, *, host: str, dev: bool) -> None:
     try:
         folder = resolve_workspace(workspace)
-        run(start_commands(pitchfork(), folder))
+        run(start_commands(pitchfork(), folder, host=host, dev=dev))
     except (WorkspaceError, LaunchError) as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
     typer.echo(f"Workspace: {folder}")
-    typer.echo("Open http://localhost:5173")
+    url = WEB_URL if dev else f"http://localhost:{APP_PORT}"
+    typer.echo(f"Open {url}")
+
+
+@cli.command()
+def start(workspace: WorkspaceArg, host: HostOption = DEFAULT_HOST) -> None:
+    """Start everything. The app serves the built web client."""
+    _start(workspace, host=host, dev=False)
+
+
+@cli.command()
+def dev(workspace: WorkspaceArg, host: HostOption = DEFAULT_HOST) -> None:
+    """Start everything, with the Vite dev server for the web client."""
+    _start(workspace, host=host, dev=True)
 
 
 @cli.command()
 def stop() -> None:
-    """Stop everything."""
+    """Stop everything.
+
+    Daemons that are not running are skipped, so this works after both
+    ``start`` and ``dev``.
+    """
     try:
-        run(stop_commands(pitchfork()))
+        bin_path = pitchfork()
     except LaunchError as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
+    for command in stop_commands(bin_path):
+        subprocess.run(command, cwd=REPO_ROOT, check=False)  # noqa: S603
 
 
 if __name__ == "__main__":

@@ -69,7 +69,7 @@ mkdir ~/crypto-agent            # once; skip if the folder already exists
 mise run start ~/crypto-agent   # start everything
 ```
 
-Then open http://localhost:5173.
+Then open http://localhost:8000.
 
 ```sh
 mise run stop                   # stop everything
@@ -77,22 +77,50 @@ pitchfork status app            # is the app running?
 pitchfork logs app              # app logs (also: omnigent, omnigent-host, web)
 ```
 
-`mise run start` installs the Python and Node.js packages, then starts four
-pitchfork daemons:
+`mise run start` installs the Python and Node.js packages, builds the web
+client (`pnpm build`), then starts three pitchfork daemons:
 
 | Daemon | What it runs |
 | --- | --- |
 | `omnigent` | The Omnigent server on http://127.0.0.1:6767 |
 | `omnigent-host` | The Omnigent host that runs the agents |
-| `web` | The web client on http://localhost:5173 (Vite) |
-| `app` | The app on http://127.0.0.1:8000, with your workspace |
+| `app` | The app and the built web client on http://127.0.0.1:8000, with your workspace |
 
-The first three are in `pitchfork.toml`. The app needs the workspace, so
-`mise run start` starts it with `pitchfork run`
+The Omnigent daemons are in `pitchfork.toml`. The app needs the workspace,
+so the task starts it with `pitchfork run`
 (see `server/src/open_crypto_agent/launch.py`).
 
 If you already started Omnigent with `omnigent start`, run
 `uv run omnigent stop` first. Otherwise port 6767 is already in use.
+
+### Open the app from another machine
+
+By default, the app listens only on this machine (`127.0.0.1`). To open it
+from another machine, for example over [Tailscale](https://tailscale.com/):
+
+```sh
+mise run start ~/crypto-agent --host 0.0.0.0
+```
+
+Then open `http://<this machine's address>:8000`.
+
+The app has no login. Anyone who can reach port 8000 can control your
+agents, and the agents can run commands in your workspace. Open it only on
+a network you trust. A safer way with Tailscale is to keep the default
+host and run `tailscale serve 8000`, which opens the app only to your
+tailnet. Omnigent always stays on `127.0.0.1`.
+
+### Develop the web client
+
+`mise run dev` is like `mise run start`, but it also starts the Vite dev
+server (the `web` daemon), so changes in `client/` show at once:
+
+```sh
+mise run dev ~/crypto-agent
+```
+
+Then open http://localhost:5173 (5173 is the Vite default port). Vite
+sends `/api` calls to the app on port 8000. `mise run stop` stops this too.
 
 ### Start by hand (without mise)
 
@@ -102,15 +130,18 @@ and [pnpm](https://pnpm.io/installation). Then, in the repository root:
 ```sh
 uv sync
 pnpm install
+pnpm build
 ```
 
 Start each part in its own terminal:
 
 ```sh
-uv run omnigent start                                    # Omnigent server and host
-uv run python -m open_crypto_agent --workspace ~/crypto-agent   # the app
-pnpm dev                                                 # the web client
+uv run omnigent start                                           # Omnigent server and host
+uv run python -m open_crypto_agent --workspace ~/crypto-agent   # the app and web client
 ```
+
+Then open http://localhost:8000. Add `--host 0.0.0.0` to open the app to
+other machines (read the warning above first).
 
 ### Notes for each platform
 

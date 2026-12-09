@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 runner = CliRunner()
+ALL_HOSTS = "0.0.0.0"  # noqa: S104
 
 
 def test_resolve_workspace_returns_absolute_folder(tmp_path: Path) -> None:
@@ -40,23 +41,49 @@ def test_resolve_workspace_rejects_file(tmp_path: Path) -> None:
         resolve_workspace(file)
 
 
-def test_start_commands_pass_workspace_to_app(tmp_path: Path) -> None:
-    commands = launch.start_commands("pitchfork", tmp_path)
-    assert commands[0] == ["pitchfork", "start", "omnigent", "omnigent-host", "web"]
+def test_start_commands_pass_workspace_and_host_to_app(tmp_path: Path) -> None:
+    commands = launch.start_commands("pitchfork", tmp_path, host=ALL_HOSTS, dev=False)
+    assert commands[0] == ["pitchfork", "start", "omnigent", "omnigent-host"]
     app = commands[1]
     assert app[:3] == ["pitchfork", "run", "app"]
+    assert "http://127.0.0.1:8000/openapi.json" in app
     assert app[app.index("--") + 1 :] == [
         sys.executable,
         "-m",
         "open_crypto_agent",
         "--workspace",
         str(tmp_path),
+        "--host",
+        ALL_HOSTS,
+        "--port",
+        "8000",
     ]
+
+
+def test_dev_starts_vite_too(tmp_path: Path) -> None:
+    commands = launch.start_commands("pitchfork", tmp_path, host="127.0.0.1", dev=True)
+    assert commands[0] == ["pitchfork", "start", "omnigent", "omnigent-host", "web"]
+
+
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:8000/openapi.json"),
+        (ALL_HOSTS, "http://127.0.0.1:8000/openapi.json"),
+        ("100.64.0.1", "http://100.64.0.1:8000/openapi.json"),
+        ("::1", "http://[::1]:8000/openapi.json"),
+    ],
+)
+def test_ready_url(host: str, url: str) -> None:
+    assert launch.ready_url(host) == url
 
 
 def test_stop_commands_stop_everything() -> None:
     assert launch.stop_commands("pitchfork") == [
-        ["pitchfork", "stop", "app", "web", "omnigent-host", "omnigent"]
+        ["pitchfork", "stop", "app"],
+        ["pitchfork", "stop", "web"],
+        ["pitchfork", "stop", "omnigent-host"],
+        ["pitchfork", "stop", "omnigent"],
     ]
 
 
