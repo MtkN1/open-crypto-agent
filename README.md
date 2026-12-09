@@ -9,6 +9,7 @@ uv.lock
 package.json      The only Node.js project (pnpm, code in `client/`)
 pnpm-lock.yaml
 agents/coordinator/  The coordinator agent definition (Omnigent agent bundle)
+agents/WORKSPACE.md  How agents use the workspace (shared by all agents)
 client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
   src/open_crypto_agent/
@@ -46,6 +47,12 @@ The **workspace** is the folder where all agents do their work. Keep it
 apart from this repository, for example `~/crypto-agent`. You give the
 workspace each time you start the app. The app never creates it: if the
 folder does not exist, the app stops with an error.
+
+The agents keep ideas, findings, and strategies in the workspace as plain
+files. [`agents/WORKSPACE.md`](agents/WORKSPACE.md) tells them how: what
+goes in `knowledge/`, `knowledge/ideas/`, `strategies/`, and `agents/` (your own agents), and
+how agents work together through these files. You can read and change the
+files by hand too.
 
 ### What you need
 
