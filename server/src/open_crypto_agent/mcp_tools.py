@@ -257,7 +257,13 @@ def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
         agents = get_agents()
         agent = await agents.get(agent_id)
         count = max(1, min(last, READ_LIMIT))
-        messages = (await agents.messages(agent_id))[-count:]
+        # Only the messages, not the tool calls and thinking in between.
+        chat = [
+            m
+            for m in await agents.messages(agent_id)
+            if m.role in {"user", "assistant", "error"}
+        ]
+        messages = chat[-count:]
         return _agent_row(agent) | {
             "messages": [{"role": m.role, "text": m.text} for m in messages],
         }

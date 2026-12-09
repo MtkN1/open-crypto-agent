@@ -1,7 +1,20 @@
 import * as React from "react"
-import { ArrowUpIcon, CircleAlertIcon, PlusIcon } from "lucide-react"
+import {
+  ArrowUpIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  PlusIcon,
+  SquareIcon,
+} from "lucide-react"
 import { Streamdown } from "streamdown"
 
+import { AgentStatusIcon } from "@/components/agent-status-icon"
+import {
+  ActivityGroup,
+  isActivity,
+  ReasoningRow,
+} from "@/components/chat-activity"
 import { HarnessIcon } from "@/components/harness-icon"
 import { ScheduleSelect } from "@/components/schedule-select"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -32,6 +45,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import {
   followStream,
+  interruptAgent,
   listHarnesses,
   listMessages,
   listModels,
@@ -42,10 +56,13 @@ import {
   type Harness,
   type Model,
   type Schedule,
+  type Usage,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
 import { ROLE_INFO } from "@/lib/roles"
+import { isWorking, statusLabel } from "@/lib/status"
+import { cn } from "@/lib/utils"
 
 const DEFAULT_MODEL = "__default__"
 
@@ -58,6 +75,54 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
   return next
 }
 
+/** A chat item, or a run of thinking and tool calls between two messages. */
+type Entry =
+  | { kind: "message"; message: ChatMessage }
+  | { kind: "activity"; id: string; items: ChatMessage[] }
+
+function toEntries(messages: ChatMessage[]): Entry[] {
+  const entries: Entry[] = []
+  for (const message of messages) {
+    const last = entries.at(-1)
+    if (isActivity(message)) {
+      if (last?.kind === "activity") last.items.push(message)
+      else entries.push({ kind: "activity", id: message.id, items: [message] })
+    } else {
+      entries.push({ kind: "message", message })
+    }
+  }
+  return entries
+}
+
+/** Put the output of a tool call in the call. */
+function withOutput(
+  messages: ChatMessage[],
+  callId: string,
+  output: string
+): ChatMessage[] {
+  return messages.map((m) =>
+    m.id === callId && m.tool ? { ...m, tool: { ...m.tool, output } } : m
+  )
+}
+
+/** Seconds since `since`, updated every second. `null` gives `0`. */
+function useElapsed(since: number | null): number {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (since === null) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [since])
+  return since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000))
+}
+
+/** For example "8s" or "2m 05s". */
+export function durationLabel(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`
+}
+
 /**
  * The chat pane. With no agent yet (`null`), it shows the same layout
  * with the input turned off, and asks the user to create a coordinator.
@@ -65,18 +130,33 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
 export function ChatScreen({
   agent,
   onChange,
+  onStatus,
   onCreate,
 }: {
   agent: Agent | null
   onChange: (agent: Agent) => void
+  /** The live status of the agent changed. */
+  onStatus?: (id: string, status: string) => void
   onCreate: () => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
+  const [thinking, setThinking] = React.useState("")
   const [status, setStatus] = React.useState(agent?.status ?? "")
+  const [usage, setUsage] = React.useState<Usage | null>(agent?.usage ?? null)
   const [error, setError] = React.useState<string | null>(null)
+  // When the turn started, in ms. The status does not say, so it is when
+  // this screen first saw the agent working.
+  const [workingSince, setWorkingSince] = React.useState<number | null>(() =>
+    agent && isWorking(agent.status) ? Date.now() : null
+  )
   const id = agent?.id ?? null
   const ready = id !== null
+  // Keep the latest callback without opening the stream again.
+  const onStatusRef = React.useRef(onStatus)
+  React.useEffect(() => {
+    onStatusRef.current = onStatus
+  })
 
   React.useEffect(() => {
     if (id === null) return
@@ -86,15 +166,29 @@ export function ChatScreen({
           .then(setMessages)
           .catch((e: Error) => setError(e.message))
       },
-      onTextDelta: (delta) => setDraft((text) => text + delta),
+      onTextDelta: (delta) => {
+        setThinking("")
+        setDraft((text) => text + delta)
+      },
+      onReasoningDelta: (delta) => setThinking((text) => text + delta),
       onMessage: (message) => {
         setMessages((list) => upsert(list, message))
-        if (message.role !== "user") setDraft("")
+        if (message.role === "reasoning") setThinking("")
+        if (message.role === "assistant" || message.role === "error")
+          setDraft("")
       },
+      onToolOutput: (callId, output) =>
+        setMessages((list) => withOutput(list, callId, output)),
+      onUsage: setUsage,
       onStatus: (next) => {
         setStatus(next)
+        onStatusRef.current?.(id, next)
+        setWorkingSince((since) =>
+          isWorking(next) ? (since ?? Date.now()) : null
+        )
         if (next === "running") return
         setDraft("")
+        setThinking("")
         // Some items, like a harness error, only reach the stream as a
         // status. Load the history again so they show up.
         listMessages(id)
@@ -116,7 +210,7 @@ export function ChatScreen({
         id: itemId || `local-${crypto.randomUUID()}`,
         role: "user",
         text,
-        created_at: null,
+        created_at: Math.floor(Date.now() / 1000),
       }
       setMessages((list) => upsert(list, message))
     } catch (e) {
@@ -125,7 +219,22 @@ export function ChatScreen({
     }
   }
 
-  const running = status === "running"
+  async function stop() {
+    if (id === null) return
+    setError(null)
+    try {
+      await interruptAgent(id)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const working = isWorking(status)
+  const elapsed = useElapsed(working ? workingSince : null)
+  const entries = toEntries(messages)
+  // The tool calls after the last message belong to the turn that is
+  // going on, so they show live.
+  const liveActivity = working && entries.at(-1)?.kind === "activity"
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -135,40 +244,63 @@ export function ChatScreen({
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
               {!ready && <NoCoordinator onCreate={onCreate} />}
-              {ready && messages.length === 0 && !draft && !running && (
+              {ready && messages.length === 0 && !draft && !working && (
                 <p className="m-auto text-sm text-muted-foreground">
                   Say hello to the agent.
                 </p>
               )}
-              {messages.map((message) => (
-                <MessageScrollerItem
-                  key={message.id}
-                  messageId={message.id}
-                  scrollAnchor={message.role === "user"}
-                >
-                  <ChatItem message={message} />
-                </MessageScrollerItem>
-              ))}
-              {(draft || running) && (
-                <MessageScrollerItem messageId="draft">
-                  {draft ? (
-                    <ChatItem
-                      message={{
-                        id: "draft",
-                        role: "assistant",
-                        text: draft,
-                        created_at: null,
-                      }}
-                      streaming
+              {entries.map((entry, index) =>
+                entry.kind === "message" ? (
+                  <MessageScrollerItem
+                    key={entry.message.id}
+                    messageId={entry.message.id}
+                    scrollAnchor={entry.message.role === "user"}
+                  >
+                    <ChatItem message={entry.message} />
+                  </MessageScrollerItem>
+                ) : (
+                  <MessageScrollerItem
+                    key={`activity-${entry.id}`}
+                    messageId={`activity-${entry.id}`}
+                  >
+                    <ActivityGroup
+                      items={entry.items}
+                      live={liveActivity && index === entries.length - 1}
                     />
-                  ) : (
-                    <Marker>
-                      <MarkerIcon>
-                        <Spinner />
-                      </MarkerIcon>
-                      <MarkerContent>Thinking...</MarkerContent>
-                    </Marker>
-                  )}
+                  </MessageScrollerItem>
+                )
+              )}
+              {thinking && (
+                <MessageScrollerItem messageId="thinking">
+                  <ReasoningRow text={thinking} live />
+                </MessageScrollerItem>
+              )}
+              {draft && (
+                <MessageScrollerItem messageId="draft">
+                  <ChatItem
+                    message={{
+                      id: "draft",
+                      role: "assistant",
+                      text: draft,
+                      created_at: null,
+                    }}
+                    streaming
+                  />
+                </MessageScrollerItem>
+              )}
+              {working && (
+                <MessageScrollerItem messageId="working">
+                  <Marker data-testid="working">
+                    <MarkerIcon>
+                      <Spinner />
+                    </MarkerIcon>
+                    <MarkerContent>
+                      {status === "launching" ? "Starting" : "Working"}...{" "}
+                      <span className="tabular-nums">
+                        {durationLabel(elapsed)}
+                      </span>
+                    </MarkerContent>
+                  </Marker>
                 </MessageScrollerItem>
               )}
             </MessageScrollerContent>
@@ -180,12 +312,14 @@ export function ChatScreen({
         {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
         <PromptInput
           onSend={send}
+          onStop={working ? stop : undefined}
           disabled={!ready}
           placeholder={
             agent
               ? `Message the ${ROLE_INFO[agent.role].label.toLowerCase()}...`
               : "Create a coordinator to start chatting"
           }
+          footer={usage && <UsageLabel usage={usage} />}
         />
       </div>
     </div>
@@ -298,7 +432,13 @@ function AgentHeader({
           {harnessInfo(agent.harness).label}
         </span>
       )}
-      <span className="text-xs text-muted-foreground">{status}</span>
+      <span
+        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        data-testid="agent-status"
+      >
+        <AgentStatusIcon status={status} />
+        {statusLabel(status)}
+      </span>
       <div className="ml-auto flex items-center gap-2">
         <ScheduleSelect
           value={agent.schedule}
@@ -339,6 +479,70 @@ function AgentHeader({
   )
 }
 
+/** For example "9:35 AM", or "Dec 8, 9:35 AM" for another day. */
+function timeLabel(seconds: number): string {
+  const date = new Date(seconds * 1000)
+  const today = new Date().toDateString() === date.toDateString()
+  return date.toLocaleString(undefined, {
+    ...(today ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  })
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = React.useState(false)
+  React.useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={copied ? "Copied" : "Copy"}
+      title={copied ? "Copied" : "Copy"}
+      onClick={() => void copy()}
+    >
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </Button>
+  )
+}
+
+/** Copy and time under a message. They show when the pointer is on it. */
+function MessageActions({
+  message,
+  align = "start",
+}: {
+  message: ChatMessage
+  align?: "start" | "end"
+}) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100",
+        align === "end" && "justify-end"
+      )}
+    >
+      <CopyButton text={message.text} />
+      {message.created_at !== null && (
+        <time dateTime={new Date(message.created_at * 1000).toISOString()}>
+          {timeLabel(message.created_at)}
+        </time>
+      )}
+    </div>
+  )
+}
+
 function ChatItem({
   message,
   streaming = false,
@@ -362,35 +566,78 @@ function ChatItem({
   }
   if (message.role === "user") {
     return (
-      <Message align="end">
-        <MessageContent>
-          <Bubble align="end" variant="muted">
-            <BubbleContent className="whitespace-pre-wrap">
-              {message.text}
-            </BubbleContent>
-          </Bubble>
-        </MessageContent>
-      </Message>
+      <div className="group/item flex flex-col gap-1">
+        <Message align="end">
+          <MessageContent>
+            <Bubble align="end" variant="muted">
+              <BubbleContent className="whitespace-pre-wrap">
+                {message.text}
+              </BubbleContent>
+            </Bubble>
+          </MessageContent>
+        </Message>
+        <MessageActions message={message} align="end" />
+      </div>
     )
   }
   return (
-    <Message>
-      <MessageContent className="min-w-0">
-        <Streamdown isAnimating={streaming}>{message.text}</Streamdown>
-      </MessageContent>
-    </Message>
+    <div className="group/item flex flex-col gap-1">
+      <Message>
+        <MessageContent className="min-w-0">
+          <Streamdown isAnimating={streaming}>{message.text}</Streamdown>
+        </MessageContent>
+      </Message>
+      {!streaming && <MessageActions message={message} />}
+    </div>
+  )
+}
+
+/** For example 12.8k or 1M. */
+function tokens(count: number): string {
+  if (count >= 1_000_000) return `${+(count / 1_000_000).toFixed(1)}M`
+  if (count >= 1_000) return `${+(count / 1_000).toFixed(1)}k`
+  return String(count)
+}
+
+/** How full the context window is, and the cost so far. */
+function UsageLabel({ usage }: { usage: Usage }) {
+  const parts: string[] = []
+  const { context_tokens: used, context_window: size, cost_usd: cost } = usage
+  if (used !== null && size) {
+    const percent = Math.round((used / size) * 100)
+    parts.push(`Context ${tokens(used)} / ${tokens(size)} (${percent}%)`)
+  } else if (used !== null) {
+    parts.push(`Context ${tokens(used)}`)
+  }
+  if (cost !== null) parts.push(`$${cost.toFixed(2)}`)
+  if (parts.length === 0) return null
+  return (
+    <span
+      className="text-xs text-muted-foreground tabular-nums"
+      data-testid="usage"
+      title="Context window used by the last turn, and the cost of this chat"
+    >
+      {parts.join(" · ")}
+    </span>
   )
 }
 
 function PromptInput({
   onSend,
+  onStop,
   disabled = false,
   placeholder,
+  footer,
 }: {
   onSend: (text: string) => Promise<void>
+  /** Set while the agent works. Shows a Stop button. */
+  onStop?: () => Promise<void>
   disabled?: boolean
   placeholder: string
+  /** Shown at the bottom left, like the context use. */
+  footer?: React.ReactNode
 }) {
+  const [stopping, setStopping] = React.useState(false)
   const [text, setText] = React.useState("")
   const [sending, setSending] = React.useState(false)
   const formRef = React.useRef<HTMLFormElement>(null)
@@ -433,11 +680,29 @@ function PromptInput({
           aria-label="Message"
         />
         <InputGroupAddon align="block-end">
+          {footer}
+          {onStop && (
+            <InputGroupButton
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="ml-auto rounded-full"
+              disabled={stopping}
+              aria-label="Stop"
+              title="Stop the agent"
+              onClick={() => {
+                setStopping(true)
+                void onStop().finally(() => setStopping(false))
+              }}
+            >
+              {stopping ? <Spinner /> : <SquareIcon className="fill-current" />}
+            </InputGroupButton>
+          )}
           <InputGroupButton
             type="submit"
             variant="default"
             size="icon-sm"
-            className="ml-auto rounded-full"
+            className={cn("rounded-full", !onStop && "ml-auto")}
             disabled={!canSend}
             aria-label="Send"
           >

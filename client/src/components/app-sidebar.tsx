@@ -7,6 +7,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { AgentStatusIcon } from "@/components/agent-status-icon"
 import { HarnessIcon } from "@/components/harness-icon"
 import { Button } from "@/components/ui/button"
 import {
@@ -190,6 +191,7 @@ function SidebarItem({
           <span className="size-4 shrink-0" />
         )}
         <span className="truncate">{agent.name}</span>
+        <AgentStatusIcon status={agent.status} />
         {agent.schedule.enabled && (
           <TimerIcon
             className="size-3.5 shrink-0 text-muted-foreground"
