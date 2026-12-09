@@ -86,6 +86,24 @@ def test_bundle_adds_the_workspace_rules(tmp_path: Path) -> None:
     assert files["AGENTS.md"] == "You are the research.\n\n# The workspace\n"
 
 
+def test_bundle_adds_the_mcp_server(tmp_path: Path) -> None:
+    agents_dir = make_agents_dir(tmp_path)
+    url = "http://127.0.0.1:8000/mcp/"
+    files = read_bundle(
+        bundle_agent(agents_dir / "research", "research", "codex", mcp_url=url)
+    )
+    assert files["config.yaml"].endswith(
+        "    harness: codex\n\n"
+        "tools:\n  open_crypto_agent:\n    type: mcp\n"
+        "    url: http://127.0.0.1:8000/mcp/\n"
+    )
+    (agents_dir / "research" / "config.yaml").write_text(
+        "name: research\ntools:\n  x: {}\n"
+    )
+    with pytest.raises(AgentError, match="must not set tools"):
+        bundle_agent(agents_dir / "research", "research", "codex", mcp_url=url)
+
+
 def test_agent_name_is_per_role_and_harness() -> None:
     assert agent_name("coordinator", "claude-sdk") == "coordinator-claude-sdk"
     assert agent_name("worker", "codex") == "worker-codex"
@@ -396,7 +414,9 @@ def _bundle_from(body: bytes) -> bytes:
     return body[start:end]
 
 
-def make_agents(fake: FakeOmnigent, agents_dir: Path) -> tuple[Agents, OmnigentClient]:
+def make_agents(
+    fake: FakeOmnigent, agents_dir: Path, mcp_url: str | None = None
+) -> tuple[Agents, OmnigentClient]:
     client = OmnigentClient(
         base_url=BASE_URL, transport=httpx.MockTransport(fake.handle)
     )
@@ -405,6 +425,7 @@ def make_agents(fake: FakeOmnigent, agents_dir: Path) -> tuple[Agents, OmnigentC
         base_url=BASE_URL,
         agents_dir=agents_dir,
         workspace="/w",
+        mcp_url=mcp_url,
         transport=httpx2.MockTransport(fake.handle2),
     )
     return agents, client
@@ -506,6 +527,17 @@ async def test_create_many(tmp_path: Path) -> None:
     assert (first.id, first.name, first.model) == ("new1", "One", "claude-haiku-5-5")
     assert (second.id, second.role, second.effort) == ("new2", "worker", "high")
     assert [c.name for c in listed] == ["One", "Two"]
+
+
+async def test_only_some_roles_get_the_mcp_server(tmp_path: Path) -> None:
+    fake = FakeOmnigent()
+    url = "http://127.0.0.1:8000/mcp/"
+    agents, client = make_agents(fake, make_agents_dir(tmp_path), url)
+    async with client:
+        for role in ROLES:
+            await agents.create(role, "claude-native", None, role)
+    has_mcp = ["open_crypto_agent" in f["config.yaml"] for f in fake.installed]
+    assert has_mcp == [True, True, False]
 
 
 async def test_create_rejects_an_unknown_harness(tmp_path: Path) -> None:
