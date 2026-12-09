@@ -107,3 +107,28 @@ def test_app_main_fails_on_missing_workspace(tmp_path: Path) -> None:
 def test_app_main_needs_workspace() -> None:
     result = runner.invoke(app_main.cli, [])
     assert result.exit_code == 2  # noqa: PLR2004
+
+
+def test_started_daemons() -> None:
+    assert launch.started_daemons(dev=False) == ["omnigent", "omnigent-host", "app"]
+    assert launch.started_daemons(dev=True) == [
+        "omnigent",
+        "omnigent-host",
+        "app",
+        "web",
+    ]
+
+
+def test_check_running_fails_on_errored_daemon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statuses = {"app": "running", "web": "errored"}
+    monkeypatch.setattr(launch, "daemon_status", lambda _bin, d: statuses[d])
+    monkeypatch.setattr(launch.subprocess, "run", lambda *_a, **_k: None)
+    with pytest.raises(launch.LaunchError, match="'web' is errored"):
+        launch.check_running("pitchfork", ["app", "web"])
+
+
+def test_check_running_passes_when_all_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(launch, "daemon_status", lambda _bin, _d: "running")
+    launch.check_running("pitchfork", ["app", "web"])

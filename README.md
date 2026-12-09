@@ -117,8 +117,11 @@ server (the `web` daemon), so changes in `client/` show at once:
 mise run dev ~/crypto-agent
 ```
 
-Then open http://localhost:5173 (5173 is the Vite default port). Vite
-sends `/api` calls to the app on port 8000. `mise run stop` stops this too.
+Then open http://localhost:5173. Vite sends `/api` calls to the app on
+port 8000. `mise run stop` stops this too.
+
+Vite always uses port 5173. If the port is in use (for example by another
+`pnpm dev`), `mise run dev` stops with an error and shows the Vite logs.
 
 ### Start by hand (without mise)
 

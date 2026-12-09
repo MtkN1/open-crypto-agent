@@ -14,6 +14,10 @@ export default defineConfig({
   },
   plugins: [react(), tailwindcss()],
   server: {
+    // Always use 5173. If it is in use, stop with an error instead of moving
+    // to another port, so `mise run dev` never shows the wrong URL.
+    port: 5173,
+    strictPort: true,
     // Vite listens only on localhost. Accept any Host header, so the dev
     // server also works behind a forwarder (a reverse proxy).
     allowedHosts: true,

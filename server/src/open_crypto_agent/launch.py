@@ -9,6 +9,7 @@ for ``dev``). The app needs the workspace, so this module starts it as a
 separate pitchfork daemon with the folder on its command line.
 """
 
+import json
 import shutil
 import subprocess
 import sys
@@ -92,7 +93,53 @@ def run(commands: list[list[str]]) -> None:
     for command in commands:
         result = subprocess.run(command, cwd=REPO_ROOT, check=False)  # noqa: S603
         if result.returncode != 0:
-            msg = f"command failed: {' '.join(command)}"
+            msg = (
+                f"command failed: {' '.join(command)}\n"
+                "To see why, run `pitchfork list` and "
+                "`pitchfork logs <daemon>` (for example `pitchfork logs web`)."
+            )
+            raise LaunchError(msg)
+
+
+def started_daemons(*, dev: bool) -> list[str]:
+    """Return the daemons that ``start`` (or ``dev``) starts."""
+    daemons = [*OMNIGENT_DAEMONS, APP_DAEMON]
+    return [*daemons, WEB_DAEMON] if dev else daemons
+
+
+def daemon_status(pitchfork_bin: str, daemon: str) -> str:
+    """Return the pitchfork status of ``daemon``, like ``running``."""
+    result = subprocess.run(  # noqa: S603
+        [pitchfork_bin, "status", "--json", daemon],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return str(json.loads(result.stdout)["status"])
+    except ValueError, KeyError, TypeError:
+        return "unknown"
+
+
+def check_running(pitchfork_bin: str, daemons: list[str]) -> None:
+    """Raise ``LaunchError`` with the logs if a daemon is not running.
+
+    ``pitchfork start`` can succeed even when a daemon exits at once (for
+    example when Vite finds its port in use), so check each one.
+    """
+    for daemon in daemons:
+        status = daemon_status(pitchfork_bin, daemon)
+        if status != "running":
+            subprocess.run(  # noqa: S603
+                [pitchfork_bin, "logs", "-n", "20", daemon],
+                cwd=REPO_ROOT,
+                check=False,
+            )
+            msg = (
+                f"daemon {daemon!r} is {status}. See the logs above, or run "
+                f"`pitchfork logs {daemon}`."
+            )
             raise LaunchError(msg)
 
 
@@ -115,13 +162,22 @@ HostOption = Annotated[
 def _start(workspace: str, *, host: str, dev: bool) -> None:
     try:
         folder = resolve_workspace(workspace)
-        run(start_commands(pitchfork(), folder, host=host, dev=dev))
+        pitchfork_bin = pitchfork()
+        run(start_commands(pitchfork_bin, folder, host=host, dev=dev))
+        check_running(pitchfork_bin, started_daemons(dev=dev))
     except (WorkspaceError, LaunchError) as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
-    typer.echo(f"Workspace: {folder}")
-    url = WEB_URL if dev else f"http://localhost:{APP_PORT}"
-    typer.echo(f"Open {url}")
+    typer.echo("")
+    typer.echo(f"Workspace:  {folder}")
+    if dev:
+        typer.echo(f"Web client: {WEB_URL} (Vite dev server)")
+        typer.echo(f"API:        http://127.0.0.1:{APP_PORT}")
+    else:
+        shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104
+        typer.echo(f"Open:       http://{shown}:{APP_PORT}")
+    typer.echo("Logs:       pitchfork logs app (or omnigent, omnigent-host, web)")
+    typer.echo("Stop:       mise run stop")
 
 
 @cli.command()
