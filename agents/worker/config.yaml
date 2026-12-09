@@ -1,0 +1,7 @@
+spec_version: 1
+name: worker
+description: A worker. It owns one idea and builds, tests, and runs its strategy.
+
+# No `executor` block here. The app adds it when you create the agent,
+# with the harness you pick. No model is set either: the app sets the model
+# you pick on the session, and you can change it later.

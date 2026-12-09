@@ -9,27 +9,29 @@ import httpx
 import httpx2
 import pytest
 from omnigent_client import OmnigentClient
-from open_crypto_agent.coordinator import (
+from open_crypto_agent.agents import (
+    ROLES,
+    AgentError,
+    AgentInfo,
+    Agents,
     ChatMessage,
-    CoordinatorError,
-    CoordinatorInfo,
-    Coordinators,
     Harness,
     KeepAlive,
     MessageDone,
     Model,
-    NoCoordinatorError,
+    NoAgentError,
     StatusChanged,
     TextDelta,
     agent_name,
     bundle_agent,
+    check_role,
     harness_efforts,
     harness_status,
     item_to_message,
     stream_event_to_chat_event,
 )
 
-REPO_AGENT_DIR = Path(__file__).resolve().parents[2] / "agents" / "coordinator"
+REPO_AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 AGENT_ID = "agent1"
 BASE_URL = "http://omnigent.test"
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -42,9 +44,12 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def make_agent_dir(tmp_path: Path) -> Path:
-    (tmp_path / "config.yaml").write_text("spec_version: 1\nname: coordinator\n")
-    (tmp_path / "AGENTS.md").write_text("Be nice.\n")
+def make_agents_dir(tmp_path: Path) -> Path:
+    for role in ROLES:
+        (tmp_path / role).mkdir()
+        (tmp_path / role / "config.yaml").write_text(f"spec_version: 1\nname: {role}\n")
+        (tmp_path / role / "AGENTS.md").write_text(f"You are the {role}.\n")
+    (tmp_path / "WORKSPACE.md").write_text("# The workspace\n")
     return tmp_path
 
 
@@ -59,42 +64,65 @@ def read_bundle(bundle: bytes) -> dict[str, str]:
 
 
 def test_bundle_sets_the_harness_and_name(tmp_path: Path) -> None:
-    files = read_bundle(bundle_agent(make_agent_dir(tmp_path), "claude-native"))
+    agents_dir = make_agents_dir(tmp_path)
+    files = read_bundle(bundle_agent(agents_dir / "worker", "worker", "claude-native"))
     assert sorted(files) == ["AGENTS.md", "config.yaml"]
     assert files["config.yaml"] == (
-        "spec_version: 1\nname: coordinator-claude-native\n\n"
+        "spec_version: 1\nname: worker-claude-native\n\n"
         "executor:\n  type: omnigent\n  config:\n    harness: claude-native\n"
     )
+    assert files["AGENTS.md"] == "You are the worker.\n"
 
 
-def test_agent_name_is_per_harness() -> None:
-    assert agent_name("claude-sdk") == "coordinator-claude-sdk"
+def test_bundle_adds_the_workspace_rules(tmp_path: Path) -> None:
+    agents_dir = make_agents_dir(tmp_path)
+    bundle = bundle_agent(
+        agents_dir / "research",
+        "research",
+        "codex",
+        workspace_rules=agents_dir / "WORKSPACE.md",
+    )
+    files = read_bundle(bundle)
+    assert files["AGENTS.md"] == "You are the research.\n\n# The workspace\n"
 
 
-def test_bundle_needs_the_coordinator_name(tmp_path: Path) -> None:
+def test_agent_name_is_per_role_and_harness() -> None:
+    assert agent_name("coordinator", "claude-sdk") == "coordinator-claude-sdk"
+    assert agent_name("worker", "codex") == "worker-codex"
+
+
+def test_bundle_needs_the_role_name(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text("spec_version: 1\nname: other\n")
-    with pytest.raises(CoordinatorError, match="name: coordinator"):
-        bundle_agent(tmp_path, "claude-sdk")
+    with pytest.raises(AgentError, match="name: research"):
+        bundle_agent(tmp_path, "research", "claude-sdk")
 
 
 def test_bundle_needs_config(tmp_path: Path) -> None:
-    with pytest.raises(CoordinatorError):
-        bundle_agent(tmp_path, "claude-sdk")
+    with pytest.raises(AgentError):
+        bundle_agent(tmp_path, "coordinator", "claude-sdk")
 
 
 def test_bundle_rejects_an_executor_in_config(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text(
         "name: coordinator\nexecutor:\n  type: omnigent\n"
     )
-    with pytest.raises(CoordinatorError, match="executor"):
-        bundle_agent(tmp_path, "claude-sdk")
+    with pytest.raises(AgentError, match="executor"):
+        bundle_agent(tmp_path, "coordinator", "claude-sdk")
 
 
-def test_repo_agent_has_no_harness() -> None:
-    config = (REPO_AGENT_DIR / "config.yaml").read_text()
-    assert "\nname: coordinator\n" in config
+@pytest.mark.parametrize("role", ROLES)
+def test_repo_agents_have_no_harness(role: str) -> None:
+    config = (REPO_AGENTS_DIR / role / "config.yaml").read_text()
+    assert f"\nname: {role}\n" in config
     assert "\nexecutor:" not in config
-    assert (REPO_AGENT_DIR / "AGENTS.md").is_file()
+    assert (REPO_AGENTS_DIR / role / "AGENTS.md").is_file()
+
+
+def test_check_role() -> None:
+    for role in ROLES:
+        check_role(role)
+    with pytest.raises(AgentError, match="unknown role 'dashboard'"):
+        check_role("dashboard")
 
 
 def test_harness_efforts() -> None:
@@ -214,6 +242,7 @@ def test_stream_events() -> None:
 
 
 COORDINATOR_LABELS = {"oca.role": "coordinator", "oca.harness": "claude-native"}
+WORKER_LABELS = {"oca.role": "worker", "oca.harness": "codex"}
 
 
 def session_row(
@@ -367,26 +396,24 @@ def _bundle_from(body: bytes) -> bytes:
     return body[start:end]
 
 
-def make_coordinators(
-    fake: FakeOmnigent, agent_dir: Path
-) -> tuple[Coordinators, OmnigentClient]:
+def make_agents(fake: FakeOmnigent, agents_dir: Path) -> tuple[Agents, OmnigentClient]:
     client = OmnigentClient(
         base_url=BASE_URL, transport=httpx.MockTransport(fake.handle)
     )
-    coordinators = Coordinators(
+    agents = Agents(
         client,
         base_url=BASE_URL,
-        agent_dir=agent_dir,
+        agents_dir=agents_dir,
         workspace="/w",
         transport=httpx2.MockTransport(fake.handle2),
     )
-    return coordinators, client
+    return agents, client
 
 
 async def test_harnesses_come_from_builtin_agents(tmp_path: Path) -> None:
-    coordinators, client = make_coordinators(FakeOmnigent(), make_agent_dir(tmp_path))
+    agents, client = make_agents(FakeOmnigent(), make_agents_dir(tmp_path))
     async with client:
-        assert await coordinators.harnesses() == [
+        assert await agents.harnesses() == [
             Harness(id="claude-native", status="ready", efforts=CLAUDE_EFFORTS),
             Harness(
                 id="claude-sdk",
@@ -398,71 +425,97 @@ async def test_harnesses_come_from_builtin_agents(tmp_path: Path) -> None:
 
 
 async def test_models(tmp_path: Path) -> None:
-    coordinators, client = make_coordinators(FakeOmnigent(), make_agent_dir(tmp_path))
+    agents, client = make_agents(FakeOmnigent(), make_agents_dir(tmp_path))
     async with client:
-        assert await coordinators.models("claude-native") == [
+        assert await agents.models("claude-native") == [
             Model(
                 id="claude-opus-5-5", name="Opus", default=True, efforts=CLAUDE_EFFORTS
             ),
             Model(id="claude-haiku-5-5", name="Haiku", efforts=("low", "high")),
         ]
-        assert await coordinators.models("open-responses") == []
+        assert await agents.models("open-responses") == []
 
 
-async def test_list_only_shows_coordinators(tmp_path: Path) -> None:
+async def test_list_only_shows_our_agents(tmp_path: Path) -> None:
     fake = FakeOmnigent(
         [
             session_row("other", {}),
+            session_row("odd", {"oca.role": "dashboard"}),
             session_row("c1", COORDINATOR_LABELS, title="Main"),
+            session_row("w1", WORKER_LABELS),
             session_row("old", COORDINATOR_LABELS, archived=True),
         ]
     )
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        assert await coordinators.list_all() == [
-            CoordinatorInfo(
+        assert await agents.list_all() == [
+            AgentInfo(
                 id="c1",
+                role="coordinator",
                 name="Main",
                 harness="claude-native",
                 model=None,
                 status="idle",
                 created_at=1,
-            )
+            ),
+            AgentInfo(
+                id="w1",
+                role="worker",
+                name="Worker",
+                harness="codex",
+                model=None,
+                status="idle",
+                created_at=1,
+            ),
         ]
+        assert [a.id for a in await agents.list_all("worker")] == ["w1"]
+        assert await agents.list_all("research") == []
+        with pytest.raises(NoAgentError):
+            await agents.get("odd")
 
 
 async def test_create_many(tmp_path: Path) -> None:
     fake = FakeOmnigent()
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        first = await coordinators.create("claude-native", "claude-haiku-5-5", "One")
-        second = await coordinators.create("claude-sdk", None, "Two", "high")
-        listed = await coordinators.list_all()
+        first = await agents.create(
+            "coordinator", "claude-native", "claude-haiku-5-5", "One"
+        )
+        second = await agents.create("worker", "claude-sdk", None, "Two", "high")
+        listed = await agents.list_all()
     names = [files["config.yaml"].split("\n")[1] for files in fake.installed]
-    assert names == ["name: coordinator-claude-native", "name: coordinator-claude-sdk"]
+    assert names == ["name: coordinator-claude-native", "name: worker-claude-sdk"]
+    # Every role gets the workspace rules at the end of its prompt.
+    prompts = [files["AGENTS.md"] for files in fake.installed]
+    assert prompts == [
+        "You are the coordinator.\n\n# The workspace\n",
+        "You are the worker.\n\n# The workspace\n",
+    ]
     assert fake.created[0]["agent_id"] == AGENT_ID
     assert fake.created[0]["host_id"] == "h1"
     assert fake.created[0]["title"] == "One"
     assert "reasoning_effort" not in fake.created[0]
     assert fake.created[1]["reasoning_effort"] == "high"
     assert fake.created[1]["labels"] == {
-        "oca.role": "coordinator",
+        "oca.role": "worker",
         "oca.harness": "claude-sdk",
     }
     assert fake.patched == [
         ("new1", {"model_override": "claude-haiku-5-5", "silent": True})
     ]
     assert (first.id, first.name, first.model) == ("new1", "One", "claude-haiku-5-5")
-    assert (second.id, second.model, second.effort) == ("new2", None, "high")
+    assert (second.id, second.role, second.effort) == ("new2", "worker", "high")
     assert [c.name for c in listed] == ["One", "Two"]
 
 
 async def test_create_rejects_an_unknown_harness(tmp_path: Path) -> None:
     fake = FakeOmnigent()
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        with pytest.raises(CoordinatorError, match="unknown harness"):
-            await coordinators.create("codex", None, "X")
+        with pytest.raises(AgentError, match="unknown harness"):
+            await agents.create("coordinator", "codex", None, "X")
+        with pytest.raises(AgentError, match="unknown role"):
+            await agents.create("dashboard", "claude-native", None, "X")
     assert fake.installed == []
 
 
@@ -470,53 +523,51 @@ async def test_create_rejects_an_effort_the_harness_does_not_take(
     tmp_path: Path,
 ) -> None:
     fake = FakeOmnigent()
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        with pytest.raises(CoordinatorError, match="does not take effort 'none'"):
-            await coordinators.create("claude-native", None, "X", "none")
+        with pytest.raises(AgentError, match="does not take effort 'none'"):
+            await agents.create("research", "claude-native", None, "X", "none")
     assert fake.created == []
 
 
 async def test_create_needs_a_host(tmp_path: Path) -> None:
-    coordinators, client = make_coordinators(
-        FakeOmnigent(hosts=False), make_agent_dir(tmp_path)
-    )
+    agents, client = make_agents(FakeOmnigent(hosts=False), make_agents_dir(tmp_path))
     async with client:
-        with pytest.raises(CoordinatorError, match="omnigent start"):
-            await coordinators.create("claude-native", None, "X")
+        with pytest.raises(AgentError, match="omnigent start"):
+            await agents.create("coordinator", "claude-native", None, "X")
 
 
 async def test_unknown_or_foreign_session_is_not_found(tmp_path: Path) -> None:
     fake = FakeOmnigent([session_row("other", {})])
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        for coordinator_id in ["nope", "other"]:
-            with pytest.raises(NoCoordinatorError):
-                await coordinators.get(coordinator_id)
-            with pytest.raises(NoCoordinatorError):
-                await coordinators.send(coordinator_id, "hi")
-            with pytest.raises(NoCoordinatorError):
-                await coordinators.delete(coordinator_id)
+        for agent_id in ["nope", "other"]:
+            with pytest.raises(NoAgentError):
+                await agents.get(agent_id)
+            with pytest.raises(NoAgentError):
+                await agents.send(agent_id, "hi")
+            with pytest.raises(NoAgentError):
+                await agents.delete(agent_id)
     assert fake.posted == []
     assert fake.deleted == []
 
 
 async def test_chat_rename_and_delete(tmp_path: Path) -> None:
     fake = FakeOmnigent([session_row("c1", COORDINATOR_LABELS, title="Main")])
-    coordinators, client = make_coordinators(fake, make_agent_dir(tmp_path))
+    agents, client = make_agents(fake, make_agents_dir(tmp_path))
     async with client:
-        assert await coordinators.messages("c1") == [
+        assert await agents.messages("c1") == [
             ChatMessage(id="i1", role="user", text="hi")
         ]
-        assert await coordinators.send("c1", "hello") == "i9"
-        assert (await coordinators.rename("c1", "Renamed")).name == "Renamed"
-        assert (await coordinators.set_model("c1", "opus")).model == "opus"
-        assert (await coordinators.set_effort("c1", "max")).effort == "max"
-        assert (await coordinators.set_effort("c1", None)).effort is None
-        with pytest.raises(CoordinatorError, match="does not take effort"):
-            await coordinators.set_effort("c1", "minimal")
-        await coordinators.delete("c1")
-        assert await coordinators.list_all() == []
+        assert await agents.send("c1", "hello") == "i9"
+        assert (await agents.rename("c1", "Renamed")).name == "Renamed"
+        assert (await agents.set_model("c1", "opus")).model == "opus"
+        assert (await agents.set_effort("c1", "max")).effort == "max"
+        assert (await agents.set_effort("c1", None)).effort is None
+        with pytest.raises(AgentError, match="does not take effort"):
+            await agents.set_effort("c1", "minimal")
+        await agents.delete("c1")
+        assert await agents.list_all() == []
     assert fake.posted[0][1]["data"]["content"] == [
         {"type": "input_text", "text": "hello"}
     ]

@@ -1,6 +1,9 @@
-"""Coordinators: Omnigent chat sessions with the coordinator agent.
+"""Agents: Omnigent chat sessions, each with one role.
 
-You can have many. Each one runs on one harness and is one long chat.
+A role is one agent definition in the repository, in ``agents/<role>/``.
+The built-in roles are the coordinator, the research agent, and the worker.
+You can have many agents of each role. Each one runs on one harness and is
+one long chat.
 """
 
 import io
@@ -19,17 +22,23 @@ if TYPE_CHECKING:
 
     from omnigent_client import OmnigentClient
 
-AGENT_NAME = "coordinator"
-LABEL_KEY = "oca.role"
-LABEL_VALUE = "coordinator"
+ROLES = ("coordinator", "research", "worker")
+"""The built-in roles. Each one has a folder ``agents/<role>/``."""
+
+ROLE_LABEL_KEY = "oca.role"
 HARNESS_LABEL_KEY = "oca.harness"
 
-type Role = Literal["user", "assistant", "error"]
+WORKSPACE_FILE = "WORKSPACE.md"
+"""The workspace rules in ``agents/``. The app adds them to every role's prompt."""
+
+PROMPT_FILE = "AGENTS.md"
+
+type Speaker = Literal["user", "assistant", "error"]
 
 
 @dataclass(frozen=True)
 class Harness:
-    """A harness you can run the coordinator on.
+    """A harness you can run an agent on.
 
     ``status`` is ``ready``, ``needs-auth``, ``binary-missing``, or
     ``unavailable``, as the Omnigent host reports it. ``label`` is the
@@ -57,13 +66,14 @@ class Model:
 
 
 @dataclass(frozen=True)
-class CoordinatorInfo:
-    """One coordinator.
+class AgentInfo:
+    """One agent: an Omnigent session with a role.
 
     ``model`` and ``effort`` are ``None`` for the harness default.
     """
 
     id: str
+    role: str
     name: str
     harness: str | None
     model: str | None
@@ -77,7 +87,7 @@ class ChatMessage:
     """One message in the chat, in a shape that is easy for the web client."""
 
     id: str
-    role: Role
+    role: Speaker
     text: str
     created_at: int | None = None
 
@@ -112,59 +122,71 @@ class KeepAlive:
 type ChatEvent = TextDelta | MessageDone | StatusChanged | KeepAlive
 
 
-class CoordinatorError(Exception):
+class AgentError(Exception):
     """Something the web client should show to the person."""
 
 
-class NoCoordinatorError(CoordinatorError):
-    """There is no coordinator with this id."""
+class NoAgentError(AgentError):
+    """There is no agent with this id."""
 
-    def __init__(self, coordinator_id: str) -> None:
-        super().__init__(f"no coordinator with id {coordinator_id!r}")
+    def __init__(self, agent_id: str) -> None:
+        super().__init__(f"no agent with id {agent_id!r}")
 
 
-def agent_name(harness: str) -> str:
-    """Return the Omnigent agent name for the coordinator on ``harness``.
+def agent_name(role: str, harness: str) -> str:
+    """Return the Omnigent agent name for ``role`` on ``harness``.
 
     Omnigent keeps one harness per agent, and a session follows the latest
-    version of its agent. So each harness needs its own agent. Otherwise,
-    installing the agent for a new harness would move old sessions to it.
+    version of its agent. So each role needs its own agent on each harness.
+    Otherwise, installing the agent for a new harness would move old
+    sessions to it.
     """
-    return f"{AGENT_NAME}-{harness}"
+    return f"{role}-{harness}"
 
 
-def bundle_agent(path: Path, harness: str) -> bytes:
-    """Pack an agent directory into a gzipped tarball for ``harness``.
+def bundle_agent(
+    path: Path, role: str, harness: str, workspace_rules: Path | None = None
+) -> bytes:
+    """Pack the agent directory of ``role`` into a gzipped tarball.
 
-    ``config.yaml`` must be named ``coordinator`` and must not have an
+    ``config.yaml`` must be named ``role`` and must not have an
     ``executor`` block. This renames the agent with :func:`agent_name` and
     adds an ``executor`` block with the harness.
+
+    If ``workspace_rules`` is a file, its text goes at the end of
+    ``AGENTS.md``, so every role follows the same workspace rules.
     """
     config_path = path / "config.yaml"
     if not config_path.is_file():
         msg = f"{path} has no config.yaml"
-        raise CoordinatorError(msg)
+        raise AgentError(msg)
     config = config_path.read_text()
     if any(line.startswith("executor:") for line in config.splitlines()):
         msg = f"{config_path} must not set executor; the app sets the harness"
-        raise CoordinatorError(msg)
+        raise AgentError(msg)
     lines = config.splitlines()
-    if f"name: {AGENT_NAME}" not in lines:
-        msg = f"{config_path} must have `name: {AGENT_NAME}`"
-        raise CoordinatorError(msg)
+    if f"name: {role}" not in lines:
+        msg = f"{config_path} must have `name: {role}`"
+        raise AgentError(msg)
     config = "\n".join(
-        f"name: {agent_name(harness)}" if line == f"name: {AGENT_NAME}" else line
+        f"name: {agent_name(role, harness)}" if line == f"name: {role}" else line
         for line in lines
     )
     config = (
         config.rstrip("\n")
         + f"\n\nexecutor:\n  type: omnigent\n  config:\n    harness: {harness}\n"
     )
+    prompt_path = path / PROMPT_FILE
+    prompt = prompt_path.read_text() if prompt_path.is_file() else ""
+    if workspace_rules is not None and workspace_rules.is_file():
+        prompt = prompt.rstrip("\n") + "\n\n" + workspace_rules.read_text()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         _add_bytes(tar, "config.yaml", config.encode())
+        if prompt:
+            _add_bytes(tar, PROMPT_FILE, prompt.encode())
         for file in sorted(p for p in path.rglob("*") if p.is_file()):
-            if file != config_path:
+            if file not in {config_path, prompt_path}:
                 tar.add(file, arcname=file.relative_to(path).as_posix())
     return buffer.getvalue()
 
@@ -173,6 +195,20 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     info = tarfile.TarInfo(name)
     info.size = len(data)
     tar.addfile(info, io.BytesIO(data))
+
+
+def check_role(role: str) -> None:
+    """Raise :class:`AgentError` if ``role`` is not a built-in role."""
+    if role not in ROLES:
+        allowed = ", ".join(ROLES)
+        msg = f"unknown role {role!r} (roles: {allowed})"
+        raise AgentError(msg)
+
+
+def default_name(role: str) -> str:
+    """Return the name of an agent of ``role`` that has no title."""
+    names = {"coordinator": "Coordinator", "research": "Research agent"}
+    return names.get(role, role.capitalize())
 
 
 def harness_efforts(harness: str) -> tuple[str, ...]:
@@ -207,7 +243,7 @@ def _check_effort(harness: str, effort: str | None) -> None:
     if effort not in efforts:
         allowed = ", ".join(efforts) or "none"
         msg = f"{harness} does not take effort {effort!r} (it takes: {allowed})"
-        raise CoordinatorError(msg)
+        raise AgentError(msg)
 
 
 def harness_status(value: object) -> str:
@@ -302,20 +338,24 @@ def stream_event_to_chat_event(event: Any) -> ChatEvent | None:  # noqa: ANN401 
     return None
 
 
-class Coordinators:
-    """The coordinators of this app, on an Omnigent server."""
+class Agents:
+    """The agents of this app, on an Omnigent server.
+
+    ``agents_dir`` is the ``agents/`` folder: one folder per role, and the
+    shared ``WORKSPACE.md``.
+    """
 
     def __init__(
         self,
         client: OmnigentClient,
         *,
         base_url: str,
-        agent_dir: Path,
+        agents_dir: Path,
         workspace: str,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = client
-        self._agent_dir = agent_dir
+        self._agents_dir = agents_dir
         self._workspace = workspace
         # omnigent-client has no calls for agents, hosts, model options, and
         # session titles, so this client calls those Omnigent routes directly.
@@ -330,7 +370,7 @@ class Coordinators:
         response = await self._http.get(path)
         if response.status_code >= httpx2.codes.BAD_REQUEST:
             msg = f"Omnigent {path} failed: {response.status_code} {response.text}"
-            raise CoordinatorError(msg)
+            raise AgentError(msg)
         return response.json()
 
     async def _host(self) -> dict[str, Any]:
@@ -342,7 +382,7 @@ class Coordinators:
         ]
         if not online:
             msg = "no Omnigent host is online. Run `omnigent start` first."
-            raise CoordinatorError(msg)
+            raise AgentError(msg)
         return online[0]
 
     async def harnesses(self) -> list[Harness]:
@@ -399,16 +439,17 @@ class Coordinators:
             if isinstance(row, dict) and row.get("id")
         ]
 
-    async def list_all(self) -> list[CoordinatorInfo]:
-        """Return all coordinators, newest first.
+    async def list_all(self, role: str | None = None) -> list[AgentInfo]:
+        """Return all agents, or the agents of one role, newest first.
 
         The list does not know the model. :meth:`get` returns it.
         """
         sessions = await self._client.sessions.list(limit=1000)
         return [
-            CoordinatorInfo(
+            AgentInfo(
                 id=item.id,
-                name=item.title or "Coordinator",
+                role=item_role,
+                name=item.title or default_name(item_role),
                 harness=item.labels.get(HARNESS_LABEL_KEY),
                 model=None,
                 status=item.status,
@@ -416,25 +457,27 @@ class Coordinators:
                 effort=item.reasoning_effort,
             )
             for item in sessions
-            if item.labels.get(LABEL_KEY) == LABEL_VALUE and not item.archived
+            if (item_role := item.labels.get(ROLE_LABEL_KEY)) in ROLES
+            and (role is None or item_role == role)
+            and not item.archived
         ]
 
-    async def get(self, coordinator_id: str) -> CoordinatorInfo:
-        """Return one coordinator, with its model."""
+    async def get(self, agent_id: str) -> AgentInfo:
+        """Return one agent, with its model."""
         try:
-            session = await self._client.sessions.get(
-                coordinator_id, include_items=False
-            )
+            session = await self._client.sessions.get(agent_id, include_items=False)
         except OmnigentError as error:
             if error.status_code == httpx2.codes.NOT_FOUND:
-                raise NoCoordinatorError(coordinator_id) from error
+                raise NoAgentError(agent_id) from error
             raise
-        if session.labels.get(LABEL_KEY) != LABEL_VALUE:
+        role = session.labels.get(ROLE_LABEL_KEY)
+        if role not in ROLES:
             # Another Omnigent session, not one of ours.
-            raise NoCoordinatorError(coordinator_id)
-        return CoordinatorInfo(
+            raise NoAgentError(agent_id)
+        return AgentInfo(
             id=session.id,
-            name=session.title or "Coordinator",
+            role=role,
+            name=session.title or default_name(role),
             harness=session.harness,
             model=session.model_override or session.llm_model,
             status=session.status,
@@ -444,26 +487,28 @@ class Coordinators:
 
     async def create(
         self,
+        role: str,
         harness: str,
         model: str | None,
         name: str,
         effort: str | None = None,
-    ) -> CoordinatorInfo:
-        """Create a coordinator on ``harness``, named ``name``.
+    ) -> AgentInfo:
+        """Create an agent of ``role`` on ``harness``, named ``name``.
 
         ``model`` and ``effort`` are ``None`` for the harness default.
         """
+        check_role(role)
         known = {h.id for h in await self.harnesses()}
         if harness not in known:
             msg = f"unknown harness {harness!r}"
-            raise CoordinatorError(msg)
+            raise AgentError(msg)
         _check_effort(harness, effort)
-        agent_id = await self._install_agent(harness)
+        omnigent_agent_id = await self._install_agent(role, harness)
         host_id = (await self._host())["host_id"]
         session = await self._client.sessions.create_from_agent_id(
-            agent_id,
+            omnigent_agent_id,
             title=name,
-            labels={LABEL_KEY: LABEL_VALUE, HARNESS_LABEL_KEY: harness},
+            labels={ROLE_LABEL_KEY: role, HARNESS_LABEL_KEY: harness},
             workspace=self._workspace,
             host_id=host_id,
             # Set before the harness starts, so a native terminal like
@@ -474,89 +519,90 @@ class Coordinators:
             return await self.set_model(session.id, model)
         return await self.get(session.id)
 
-    async def _install_agent(self, harness: str) -> str:
-        bundle = bundle_agent(self._agent_dir, harness)
+    async def _install_agent(self, role: str, harness: str) -> str:
+        bundle = bundle_agent(
+            self._agents_dir / role,
+            role,
+            harness,
+            workspace_rules=self._agents_dir / WORKSPACE_FILE,
+        )
         response = await self._http.post(
             "/v1/agents",
             files={"bundle": ("bundle.tar.gz", bundle, "application/gzip")},
         )
         if response.status_code >= httpx2.codes.BAD_REQUEST:
             status = response.status_code
-            msg = f"could not install the coordinator agent: {status} {response.text}"
-            raise CoordinatorError(msg)
+            msg = f"could not install the {role} agent: {status} {response.text}"
+            raise AgentError(msg)
         return str(response.json()["id"])
 
-    async def rename(self, coordinator_id: str, name: str) -> CoordinatorInfo:
-        """Rename a coordinator."""
-        await self.get(coordinator_id)
+    async def rename(self, agent_id: str, name: str) -> AgentInfo:
+        """Rename an agent."""
+        await self.get(agent_id)
         response = await self._http.patch(
-            f"/v1/sessions/{coordinator_id}", json={"title": name}
+            f"/v1/sessions/{agent_id}", json={"title": name}
         )
         if response.status_code >= httpx2.codes.BAD_REQUEST:
             status = response.status_code
-            msg = f"could not rename the coordinator: {status} {response.text}"
-            raise CoordinatorError(msg)
-        return await self.get(coordinator_id)
+            msg = f"could not rename the agent: {status} {response.text}"
+            raise AgentError(msg)
+        return await self.get(agent_id)
 
-    async def set_model(
-        self, coordinator_id: str, model: str | None
-    ) -> CoordinatorInfo:
+    async def set_model(self, agent_id: str, model: str | None) -> AgentInfo:
         """Change the model. ``None`` goes back to the harness default."""
-        await self.get(coordinator_id)
+        await self.get(agent_id)
         # silent: do not add a "[System: model changed]" message to the chat,
         # which would also start a new turn.
         await self._client.sessions.set_model_override(
-            coordinator_id, model_override=model, silent=True
+            agent_id, model_override=model, silent=True
         )
-        return await self.get(coordinator_id)
+        return await self.get(agent_id)
 
-    async def set_effort(
-        self, coordinator_id: str, effort: str | None
-    ) -> CoordinatorInfo:
+    async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo:
         """Change the reasoning effort. ``None`` goes back to the default.
 
         Not silent: Omnigent passes the change to a running harness. For
         claude-native it types ``/effort <effort>`` in the terminal. Unlike a
         model change, this adds no message to the chat.
         """
-        info = await self.get(coordinator_id)
+        info = await self.get(agent_id)
         if info.harness is not None:
             _check_effort(info.harness, effort)
         await self._client.sessions.set_reasoning_effort(
-            coordinator_id, reasoning_effort=effort
+            agent_id, reasoning_effort=effort
         )
-        return await self.get(coordinator_id)
+        return await self.get(agent_id)
 
-    async def delete(self, coordinator_id: str) -> None:
-        """Delete a coordinator and its chat for good."""
-        await self.get(coordinator_id)
-        await self._client.sessions.delete(coordinator_id)
+    async def delete(self, agent_id: str) -> None:
+        """Delete an agent and its chat for good."""
+        await self.get(agent_id)
+        await self._client.sessions.delete(agent_id)
 
-    async def messages(self, coordinator_id: str) -> list[ChatMessage]:
+    async def messages(self, agent_id: str) -> list[ChatMessage]:
         """Return the chat history, oldest first."""
-        await self.get(coordinator_id)
-        session = await self._client.sessions.get(coordinator_id)
+        await self.get(agent_id)
+        session = await self._client.sessions.get(agent_id)
         found = (
             item_to_message(item) for item in session.items if isinstance(item, dict)
         )
         return [message for message in found if message is not None]
 
-    async def send(self, coordinator_id: str, text: str) -> str:
+    async def send(self, agent_id: str, text: str) -> str:
         """Send a user message. Returns the new item id."""
-        await self.get(coordinator_id)
+        await self.get(agent_id)
         event = {
             "type": "message",
             "data": {"role": "user", "content": [{"type": "input_text", "text": text}]},
         }
-        result = await self._client.sessions.post_event(coordinator_id, event)
+        result = await self._client.sessions.post_event(agent_id, event)
         return str(result.get("item_id", ""))
 
-    async def events(self, coordinator_id: str) -> AsyncIterator[ChatEvent]:
-        """Follow a coordinator live. It does not replay old events.
+    async def events(self, agent_id: str) -> AsyncIterator[ChatEvent]:
+        """Follow an agent live. It does not replay old events.
 
-        Call :meth:`get` first to check that the coordinator exists.
+        Call :meth:`get` first to check that the agent exists.
         """
-        async for event in self._client.sessions.stream(coordinator_id):
+        async for event in self._client.sessions.stream(agent_id):
             chat_event = stream_event_to_chat_event(event)
             if chat_event is not None:
                 yield chat_event

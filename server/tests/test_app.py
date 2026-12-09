@@ -5,20 +5,20 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from fastapi.testclient import TestClient
-from open_crypto_agent.app import app
-from open_crypto_agent.coordinator import (
+from open_crypto_agent.agents import (
+    AgentError,
+    AgentInfo,
     ChatEvent,
     ChatMessage,
-    CoordinatorError,
-    CoordinatorInfo,
     Harness,
     KeepAlive,
     MessageDone,
     Model,
-    NoCoordinatorError,
+    NoAgentError,
     StatusChanged,
     TextDelta,
 )
+from open_crypto_agent.app import app
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -26,9 +26,10 @@ if TYPE_CHECKING:
 HELLO = ChatMessage(id="a1", role="assistant", text="Hello")
 
 
-def info(coordinator_id: str = "c1", **changes: object) -> CoordinatorInfo:
-    base = CoordinatorInfo(
-        id=coordinator_id,
+def info(agent_id: str = "c1", **changes: object) -> AgentInfo:
+    base = AgentInfo(
+        id=agent_id,
+        role="coordinator",
         name="Claude Code coordinator",
         harness="claude-native",
         model=None,
@@ -38,9 +39,9 @@ def info(coordinator_id: str = "c1", **changes: object) -> CoordinatorInfo:
     return dataclasses.replace(base, **changes)  # type: ignore[arg-type]
 
 
-class FakeCoordinators:
-    def __init__(self, *coordinators: CoordinatorInfo) -> None:
-        self.coordinators = {c.id: c for c in coordinators}
+class FakeAgents:
+    def __init__(self, *agents: AgentInfo) -> None:
+        self.agents = {c.id: c for c in agents}
         self.sent: list[tuple[str, str]] = []
 
     async def harnesses(self) -> list[Harness]:
@@ -49,79 +50,81 @@ class FakeCoordinators:
     async def models(self, harness: str) -> list[Model]:
         if harness == "bad":
             msg = "unknown harness"
-            raise CoordinatorError(msg)
+            raise AgentError(msg)
         return [
             Model(id="claude-opus-5-5", name="Opus", default=True, efforts=("high",))
         ]
 
-    async def list_all(self) -> list[CoordinatorInfo]:
-        return list(self.coordinators.values())
+    async def list_all(self, role: str | None = None) -> list[AgentInfo]:
+        return [a for a in self.agents.values() if role is None or a.role == role]
 
-    async def get(self, coordinator_id: str) -> CoordinatorInfo:
-        if coordinator_id not in self.coordinators:
-            raise NoCoordinatorError(coordinator_id)
-        return self.coordinators[coordinator_id]
+    async def get(self, agent_id: str) -> AgentInfo:
+        if agent_id not in self.agents:
+            raise NoAgentError(agent_id)
+        return self.agents[agent_id]
 
     async def create(
-        self, harness: str, model: str | None, name: str, effort: str | None = None
-    ) -> CoordinatorInfo:
+        self,
+        role: str,
+        harness: str,
+        model: str | None,
+        name: str,
+        effort: str | None = None,
+    ) -> AgentInfo:
         new = info(
-            f"c{len(self.coordinators) + 1}",
+            f"c{len(self.agents) + 1}",
+            role=role,
             harness=harness,
             model=model,
             effort=effort,
         )
         new = dataclasses.replace(new, name=name)
-        self.coordinators[new.id] = new
+        self.agents[new.id] = new
         return new
 
-    async def rename(self, coordinator_id: str, name: str) -> CoordinatorInfo:
-        current = await self.get(coordinator_id)
-        self.coordinators[coordinator_id] = dataclasses.replace(current, name=name)
-        return self.coordinators[coordinator_id]
+    async def rename(self, agent_id: str, name: str) -> AgentInfo:
+        current = await self.get(agent_id)
+        self.agents[agent_id] = dataclasses.replace(current, name=name)
+        return self.agents[agent_id]
 
-    async def set_model(
-        self, coordinator_id: str, model: str | None
-    ) -> CoordinatorInfo:
-        current = await self.get(coordinator_id)
-        self.coordinators[coordinator_id] = dataclasses.replace(current, model=model)
-        return self.coordinators[coordinator_id]
+    async def set_model(self, agent_id: str, model: str | None) -> AgentInfo:
+        current = await self.get(agent_id)
+        self.agents[agent_id] = dataclasses.replace(current, model=model)
+        return self.agents[agent_id]
 
-    async def set_effort(
-        self, coordinator_id: str, effort: str | None
-    ) -> CoordinatorInfo:
-        current = await self.get(coordinator_id)
-        self.coordinators[coordinator_id] = dataclasses.replace(current, effort=effort)
-        return self.coordinators[coordinator_id]
+    async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo:
+        current = await self.get(agent_id)
+        self.agents[agent_id] = dataclasses.replace(current, effort=effort)
+        return self.agents[agent_id]
 
-    async def delete(self, coordinator_id: str) -> None:
-        await self.get(coordinator_id)
-        del self.coordinators[coordinator_id]
+    async def delete(self, agent_id: str) -> None:
+        await self.get(agent_id)
+        del self.agents[agent_id]
 
-    async def messages(self, coordinator_id: str) -> list[ChatMessage]:
-        await self.get(coordinator_id)
+    async def messages(self, agent_id: str) -> list[ChatMessage]:
+        await self.get(agent_id)
         return [ChatMessage(id="u1", role="user", text="hi", created_at=3), HELLO]
 
-    async def send(self, coordinator_id: str, text: str) -> str:
-        await self.get(coordinator_id)
-        self.sent.append((coordinator_id, text))
+    async def send(self, agent_id: str, text: str) -> str:
+        await self.get(agent_id)
+        self.sent.append((agent_id, text))
         return "u2"
 
-    async def events(self, coordinator_id: str) -> AsyncIterator[ChatEvent]:
-        assert coordinator_id in self.coordinators
+    async def events(self, agent_id: str) -> AsyncIterator[ChatEvent]:
+        assert agent_id in self.agents
         yield StatusChanged(status="running")
         yield KeepAlive()
         yield TextDelta(delta="Hel")
         yield MessageDone(HELLO)
 
 
-def client_with(coordinators: FakeCoordinators) -> TestClient:
-    app.state.coordinators = coordinators
+def client_with(agents: FakeAgents) -> TestClient:
+    app.state.agents = agents
     return TestClient(app)
 
 
 def test_list_harnesses_and_models() -> None:
-    with client_with(FakeCoordinators()) as client:
+    with client_with(FakeAgents()) as client:
         assert client.get("/api/harnesses").json() == [
             {
                 "id": "claude-native",
@@ -139,41 +142,51 @@ def test_list_harnesses_and_models() -> None:
     assert bad.json() == {"detail": "unknown harness"}
 
 
-def test_unknown_coordinator_is_404() -> None:
-    with client_with(FakeCoordinators()) as client:
+def test_unknown_agent_is_404() -> None:
+    with client_with(FakeAgents()) as client:
         responses = [
-            client.get("/api/coordinators/nope"),
-            client.patch("/api/coordinators/nope", json={"name": "x"}),
-            client.delete("/api/coordinators/nope"),
-            client.get("/api/coordinators/nope/messages"),
-            client.post("/api/coordinators/nope/messages", json={"text": "hi"}),
-            client.get("/api/coordinators/nope/stream"),
+            client.get("/api/agents/nope"),
+            client.patch("/api/agents/nope", json={"name": "x"}),
+            client.delete("/api/agents/nope"),
+            client.get("/api/agents/nope/messages"),
+            client.post("/api/agents/nope/messages", json={"text": "hi"}),
+            client.get("/api/agents/nope/stream"),
         ]
     assert [r.status_code for r in responses] == [HTTPStatus.NOT_FOUND] * 6
-    assert responses[0].json() == {"detail": "no coordinator with id 'nope'"}
+    assert responses[0].json() == {"detail": "no agent with id 'nope'"}
 
 
 def test_create_list_and_get() -> None:
-    with client_with(FakeCoordinators()) as client:
-        assert client.get("/api/coordinators").json() == []
+    with client_with(FakeAgents()) as client:
+        assert client.get("/api/agents").json() == []
         first = client.post(
-            "/api/coordinators", json={"harness": "claude-native", "name": "One"}
+            "/api/agents",
+            json={"role": "coordinator", "harness": "claude-native", "name": "One"},
         )
         second = client.post(
-            "/api/coordinators",
+            "/api/agents",
             json={
+                "role": "worker",
                 "harness": "claude-sdk",
                 "name": "Two",
                 "model": "haiku",
                 "effort": "high",
             },
         )
-        listed = client.get("/api/coordinators").json()
-        got = client.get("/api/coordinators/c2").json()
-        no_name = client.post("/api/coordinators", json={"harness": "claude-native"})
+        listed = client.get("/api/agents").json()
+        got = client.get("/api/agents/c2").json()
+        workers = client.get("/api/agents?role=worker").json()
+        bad_role = client.get("/api/agents?role=dashboard")
+        no_name = client.post(
+            "/api/agents", json={"role": "worker", "harness": "claude-native"}
+        )
+        no_role = client.post(
+            "/api/agents", json={"harness": "claude-native", "name": "X"}
+        )
     assert first.status_code == HTTPStatus.CREATED
     assert first.json() == {
         "id": "c1",
+        "role": "coordinator",
         "name": "One",
         "harness": "claude-native",
         "model": None,
@@ -185,16 +198,20 @@ def test_create_list_and_get() -> None:
     assert second.json()["effort"] == "high"
     assert [c["name"] for c in listed] == ["One", "Two"]
     assert got["model"] == "haiku"
+    assert [a["id"] for a in workers] == ["c2"]
+    assert bad_role.status_code == HTTPStatus.BAD_REQUEST
+    assert "unknown role 'dashboard'" in bad_role.json()["detail"]
     assert no_name.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert no_role.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
 
 
 def test_rename_and_change_model() -> None:
-    fake = FakeCoordinators(info(model="opus"))
+    fake = FakeAgents(info(model="opus"))
     with client_with(fake) as client:
-        renamed = client.patch("/api/coordinators/c1", json={"name": "Main"}).json()
-        changed = client.patch("/api/coordinators/c1", json={"model": "haiku"}).json()
-        reset = client.patch("/api/coordinators/c1", json={"model": None}).json()
-        empty = client.patch("/api/coordinators/c1", json={"name": ""})
+        renamed = client.patch("/api/agents/c1", json={"name": "Main"}).json()
+        changed = client.patch("/api/agents/c1", json={"model": "haiku"}).json()
+        reset = client.patch("/api/agents/c1", json={"model": None}).json()
+        empty = client.patch("/api/agents/c1", json={"name": ""})
     assert (renamed["name"], renamed["model"]) == ("Main", "opus")
     assert (changed["name"], changed["model"]) == ("Main", "haiku")
     assert reset["model"] is None
@@ -202,28 +219,28 @@ def test_rename_and_change_model() -> None:
 
 
 def test_change_effort() -> None:
-    fake = FakeCoordinators(info())
+    fake = FakeAgents(info())
     with client_with(fake) as client:
-        changed = client.patch("/api/coordinators/c1", json={"effort": "high"}).json()
-        renamed = client.patch("/api/coordinators/c1", json={"name": "Main"}).json()
-        reset = client.patch("/api/coordinators/c1", json={"effort": None}).json()
+        changed = client.patch("/api/agents/c1", json={"effort": "high"}).json()
+        renamed = client.patch("/api/agents/c1", json={"name": "Main"}).json()
+        reset = client.patch("/api/agents/c1", json={"effort": None}).json()
     assert changed["effort"] == "high"
     assert renamed["effort"] == "high"
     assert reset["effort"] is None
 
 
 def test_delete() -> None:
-    fake = FakeCoordinators(info("c1"), info("c2"))
+    fake = FakeAgents(info("c1"), info("c2"))
     with client_with(fake) as client:
-        response = client.delete("/api/coordinators/c1")
-        listed = client.get("/api/coordinators").json()
+        response = client.delete("/api/agents/c1")
+        listed = client.get("/api/agents").json()
     assert response.status_code == HTTPStatus.NO_CONTENT
     assert [c["id"] for c in listed] == ["c2"]
 
 
 def test_list_messages() -> None:
-    with client_with(FakeCoordinators(info())) as client:
-        response = client.get("/api/coordinators/c1/messages")
+    with client_with(FakeAgents(info())) as client:
+        response = client.get("/api/agents/c1/messages")
     assert response.json() == [
         {"id": "u1", "role": "user", "text": "hi", "created_at": 3},
         {"id": "a1", "role": "assistant", "text": "Hello", "created_at": None},
@@ -231,10 +248,10 @@ def test_list_messages() -> None:
 
 
 def test_send_message() -> None:
-    fake = FakeCoordinators(info())
+    fake = FakeAgents(info())
     with client_with(fake) as client:
-        response = client.post("/api/coordinators/c1/messages", json={"text": "hello"})
-        empty = client.post("/api/coordinators/c1/messages", json={"text": ""})
+        response = client.post("/api/agents/c1/messages", json={"text": "hello"})
+        empty = client.post("/api/agents/c1/messages", json={"text": ""})
     assert response.status_code == HTTPStatus.ACCEPTED
     assert response.json() == {"id": "u2"}
     assert fake.sent == [("c1", "hello")]
@@ -242,8 +259,8 @@ def test_send_message() -> None:
 
 
 def test_stream_sends_server_sent_events() -> None:
-    with client_with(FakeCoordinators(info())) as client:
-        response = client.get("/api/coordinators/c1/stream")
+    with client_with(FakeAgents(info())) as client:
+        response = client.get("/api/agents/c1/stream")
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.text == (
         ": connected\n\n"
