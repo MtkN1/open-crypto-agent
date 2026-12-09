@@ -1,8 +1,9 @@
 import * as React from "react"
-import { ArrowUpIcon, CircleAlertIcon } from "lucide-react"
+import { ArrowUpIcon, CircleAlertIcon, PlusIcon } from "lucide-react"
 import { Streamdown } from "streamdown"
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
+import { Button } from "@/components/ui/button"
 import {
   InputGroup,
   InputGroupAddon,
@@ -49,19 +50,27 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
   return next
 }
 
+/**
+ * The chat pane. With no coordinator yet (`null`), it shows the same layout
+ * with the input turned off, and asks the user to create the coordinator.
+ */
 export function ChatScreen({
   coordinator,
   onChange,
+  onCreate,
 }: {
-  coordinator: Coordinator
+  coordinator: Coordinator | null
   onChange: (coordinator: Coordinator) => void
+  onCreate: () => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
-  const [status, setStatus] = React.useState(coordinator.status)
+  const [status, setStatus] = React.useState(coordinator?.status ?? "")
   const [error, setError] = React.useState<string | null>(null)
+  const ready = coordinator !== null
 
   React.useEffect(() => {
+    if (!ready) return
     return followStream({
       onOpen: () => {
         listMessages()
@@ -75,10 +84,16 @@ export function ChatScreen({
       },
       onStatus: (next) => {
         setStatus(next)
-        if (next !== "running") setDraft("")
+        if (next === "running") return
+        setDraft("")
+        // Some items, like a harness error, only reach the stream as a
+        // status. Load the history again so they show up.
+        listMessages()
+          .then(setMessages)
+          .catch((e: Error) => setError(e.message))
       },
     })
-  }, [])
+  }, [ready])
 
   async function send(text: string) {
     setError(null)
@@ -95,13 +110,14 @@ export function ChatScreen({
   const running = status === "running"
 
   return (
-    <div className="flex h-svh flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <Header coordinator={coordinator} status={status} onChange={onChange} />
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
-              {messages.length === 0 && !draft && (
+              {!ready && <NoCoordinator onCreate={onCreate} />}
+              {ready && messages.length === 0 && !draft && (
                 <p className="m-auto text-sm text-muted-foreground">
                   Say hello to the coordinator.
                 </p>
@@ -144,13 +160,55 @@ export function ChatScreen({
       </MessageScrollerProvider>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
         {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
-        <PromptInput onSend={send} />
+        <PromptInput onSend={send} disabled={!ready} />
       </div>
     </div>
   )
 }
 
+function NoCoordinator({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
+      <h2 className="text-lg font-medium">No coordinator yet</h2>
+      <p className="text-sm text-muted-foreground">
+        The coordinator is the main agent you chat with. Create it to start
+        chatting.
+      </p>
+      <Button onClick={onCreate}>
+        <PlusIcon />
+        Create coordinator
+      </Button>
+    </div>
+  )
+}
+
 function Header({
+  coordinator,
+  status,
+  onChange,
+}: {
+  coordinator: Coordinator | null
+  status: string
+  onChange: (coordinator: Coordinator) => void
+}) {
+  if (!coordinator) {
+    return (
+      <header className="flex h-12 items-center gap-3 border-b px-4">
+        <h1 className="font-medium">Coordinator</h1>
+        <span className="text-sm text-muted-foreground">Not created yet</span>
+      </header>
+    )
+  }
+  return (
+    <CoordinatorHeader
+      coordinator={coordinator}
+      status={status}
+      onChange={onChange}
+    />
+  )
+}
+
+function CoordinatorHeader({
   coordinator,
   status,
   onChange,
@@ -180,7 +238,7 @@ function Header({
   }
 
   return (
-    <header className="flex items-center gap-3 border-b px-4 py-2">
+    <header className="flex h-12 items-center gap-3 border-b px-4">
       <h1 className="font-medium">Coordinator</h1>
       <span className="text-sm text-muted-foreground">
         {coordinator.harness}
@@ -248,11 +306,17 @@ function ChatItem({
   )
 }
 
-function PromptInput({ onSend }: { onSend: (text: string) => Promise<void> }) {
+function PromptInput({
+  onSend,
+  disabled = false,
+}: {
+  onSend: (text: string) => Promise<void>
+  disabled?: boolean
+}) {
   const [text, setText] = React.useState("")
   const [sending, setSending] = React.useState(false)
   const formRef = React.useRef<HTMLFormElement>(null)
-  const canSend = text.trim().length > 0 && !sending
+  const canSend = text.trim().length > 0 && !sending && !disabled
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -270,8 +334,9 @@ function PromptInput({ onSend }: { onSend: (text: string) => Promise<void> }) {
 
   return (
     <form ref={formRef} onSubmit={submit}>
-      <InputGroup>
+      <InputGroup data-disabled={disabled}>
         <InputGroupTextarea
+          disabled={disabled}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -286,7 +351,11 @@ function PromptInput({ onSend }: { onSend: (text: string) => Promise<void> }) {
               formRef.current?.requestSubmit()
             }
           }}
-          placeholder="Message the coordinator..."
+          placeholder={
+            disabled
+              ? "Create the coordinator to start chatting"
+              : "Message the coordinator..."
+          }
           aria-label="Message"
         />
         <InputGroupAddon align="block-end">

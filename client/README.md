@@ -10,7 +10,7 @@ It follows the Omnigent web UI, but much smaller:
 - [Vite](https://vite.dev/) and [React](https://react.dev/) with TypeScript
 - [Tailwind CSS](https://tailwindcss.com/) v4
 - [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
-  Message Scroller, Message, Bubble, and Input Group
+  Message Scroller, Message, Bubble, Input Group, and Dialog
 - [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
 
 shadcn/ui copies component code into `client/src/components/ui/`. You own that code.
@@ -48,9 +48,10 @@ pnpm build          # type check and build into client/dist/
 
 ```
 client/src/
-  App.tsx                    Shows the setup screen or the chat screen
-  lib/api.ts                 Calls to the FastAPI app
-  components/setup-screen.tsx  Pick a harness and model, create the coordinator
-  components/chat-screen.tsx   Chat with the coordinator
-  components/ui/             shadcn/ui components
+  App.tsx                                The layout: left pane and chat pane
+  lib/api.ts                             Calls to the FastAPI app
+  components/app-sidebar.tsx             The left pane
+  components/chat-screen.tsx             Chat with the coordinator. Turned off until it exists
+  components/create-coordinator-dialog.tsx  Pick a harness and model, create the coordinator
+  components/ui/                         shadcn/ui components
 ```

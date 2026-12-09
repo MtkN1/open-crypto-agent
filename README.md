@@ -73,7 +73,9 @@ it in one long conversation.
 The app does not create anything when it starts. The web client:
 
 1. asks `GET /api/coordinator`. A `404` means there is no coordinator yet.
-2. shows the harnesses (`GET /api/harnesses`) and their models
+   The chat screen still shows, but the input is turned off and a
+   "Create coordinator" button is shown.
+2. on that button, shows the harnesses (`GET /api/harnesses`) and their models
    (`GET /api/harnesses/{harness}/models`), and lets the person pick.
 3. creates the coordinator with `POST /api/coordinator`.
 4. then chats with it.

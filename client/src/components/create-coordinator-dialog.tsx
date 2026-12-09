@@ -2,13 +2,13 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -36,9 +36,13 @@ const STATUS_TEXT: Record<string, string> = {
   unavailable: "not available",
 }
 
-export function SetupScreen({
+export function CreateCoordinatorDialog({
+  open,
+  onOpenChange,
   onCreated,
 }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onCreated: (coordinator: Coordinator) => void
 }) {
   const [harnesses, setHarnesses] = React.useState<Harness[] | null>(null)
@@ -48,19 +52,27 @@ export function SetupScreen({
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  // Load the harnesses each time the dialog opens, so the status is fresh.
   React.useEffect(() => {
+    if (!open) return
+    let active = true
     listHarnesses()
       .then((list) => {
+        if (!active) return
+        setError(null)
         setHarnesses(list)
         // Start with a harness that works, or one that only needs sign-in.
         const first =
           list.find((h) => h.status === "ready") ??
           list.find((h) => h.status === "needs-auth") ??
           list[0]
-        if (first) setHarness(first.id)
+        setHarness((current) => current || first?.id || "")
       })
-      .catch((e: Error) => setError(e.message))
-  }, [])
+      .catch((e: Error) => active && setError(e.message))
+    return () => {
+      active = false
+    }
+  }, [open])
 
   React.useEffect(() => {
     if (!harness) return
@@ -77,30 +89,33 @@ export function SetupScreen({
     }
   }, [harness])
 
-  async function create() {
+  async function create(event: React.FormEvent) {
+    event.preventDefault()
     setCreating(true)
     setError(null)
     try {
       onCreated(
         await createCoordinator(harness, model === DEFAULT_MODEL ? null : model)
       )
+      onOpenChange(false)
     } catch (e) {
       setError((e as Error).message)
+    } finally {
       setCreating(false)
     }
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center p-6">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Create the coordinator</CardTitle>
-          <CardDescription>
-            Pick the harness the coordinator runs on. You can change the model
-            later, but not the harness.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form onSubmit={create} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Create the coordinator</DialogTitle>
+            <DialogDescription>
+              Pick the harness the coordinator runs on. You can change the model
+              later, but not the harness.
+            </DialogDescription>
+          </DialogHeader>
           <div className="flex flex-col gap-2">
             <Label htmlFor="harness">Harness</Label>
             <Select
@@ -141,18 +156,14 @@ export function SetupScreen({
             </Select>
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
-        </CardContent>
-        <CardFooter>
-          <Button
-            className="w-full"
-            onClick={create}
-            disabled={!harness || creating}
-          >
-            {creating && <Spinner />}
-            Create
-          </Button>
-        </CardFooter>
-      </Card>
-    </div>
+          <DialogFooter>
+            <Button type="submit" disabled={!harness || creating}>
+              {creating && <Spinner />}
+              Create
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
