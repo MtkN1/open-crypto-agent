@@ -26,11 +26,15 @@ from open_crypto_agent.agents import (
     TextDelta,
     check_role,
 )
+from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
 
+    from starlette.types import Receive, Scope, Send
+
 DEFAULT_OMNIGENT_URL = "http://127.0.0.1:6767"
+DEFAULT_PORT = 8000
 REPO_ROOT = Path(__file__).resolve().parents[3]
 AGENTS_DIR = REPO_ROOT / "agents"
 CLIENT_DIST = REPO_ROOT / "client" / "dist"
@@ -62,11 +66,25 @@ class AgentService(Protocol):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Connect to Omnigent, unless a test already set the agents.
+    """Start the MCP tools, and connect to Omnigent.
 
-    The workspace comes from ``app.state.workspace``. ``python -m
-    open_crypto_agent --workspace <folder>`` sets it before the app starts.
+    A test can set ``app.state.agents`` first; then the app does not
+    connect to Omnigent. The workspace comes from ``app.state.workspace``,
+    and the port and the worker limit from ``app.state.port`` and
+    ``app.state.max_workers``. ``python -m open_crypto_agent --workspace
+    <folder>`` sets them before the app starts.
     """
+    max_workers = getattr(app.state, "max_workers", DEFAULT_MAX_WORKERS)
+    # A new MCP server each time the app starts: its session manager runs
+    # only once.
+    mcp = build_mcp(lambda: app.state.agents, Limits(max_workers=max_workers))
+    app.state.mcp_app = mcp.streamable_http_app()
+    async with mcp.session_manager.run(), _agents(app):
+        yield
+
+
+@asynccontextmanager
+async def _agents(app: FastAPI) -> AsyncGenerator[None]:
     if getattr(app.state, "agents", None) is not None:
         yield
         return
@@ -78,9 +96,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
         raise RuntimeError(msg)
     url = DEFAULT_OMNIGENT_URL
+    port = getattr(app.state, "port", DEFAULT_PORT)
     async with OmnigentClient(base_url=url) as client:
         agents = Agents(
-            client, base_url=url, agents_dir=AGENTS_DIR, workspace=str(workspace)
+            client,
+            base_url=url,
+            agents_dir=AGENTS_DIR,
+            workspace=str(workspace),
+            mcp_url=mcp_url(port),
         )
         app.state.agents = agents
         try:
@@ -90,6 +113,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
+
+
+async def _mcp(scope: Scope, receive: Receive, send: Send) -> None:
+    """Pass ``/mcp/`` to the MCP server the app started."""
+    await scope["app"].state.mcp_app(scope, receive, send)
+
+
+# The MCP tools for agents. See mcp_tools.py.
+app.mount("/mcp", _mcp)
 
 
 @app.exception_handler(AgentError)

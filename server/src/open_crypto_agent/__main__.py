@@ -5,11 +5,11 @@ from typing import Annotated
 import typer
 import uvicorn
 
-from open_crypto_agent.app import CLIENT_DIST, app, serve_client
+from open_crypto_agent.app import CLIENT_DIST, DEFAULT_PORT, app, serve_client
+from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8000
 
 cli = typer.Typer(add_completion=False)
 
@@ -29,6 +29,13 @@ def main(
         ),
     ] = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
+    max_workers: Annotated[
+        int,
+        typer.Option(
+            help="The most workers agents can create. A person can still "
+            "create more in the app."
+        ),
+    ] = DEFAULT_MAX_WORKERS,
 ) -> None:
     """Run the Open Crypto Agent app.
 
@@ -40,6 +47,8 @@ def main(
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
     app.state.workspace = folder
+    app.state.port = port
+    app.state.max_workers = max_workers
     if (CLIENT_DIST / "index.html").is_file():
         serve_client(app, CLIENT_DIST)
     else:

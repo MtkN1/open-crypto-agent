@@ -192,6 +192,29 @@ for good.
 Each agent session gets the workspace as its working directory. The
 session keeps the folder it got when you created it.
 
+### MCP tools for agents
+
+The app also serves an MCP server at `/mcp/` (streamable HTTP). When the
+app installs the coordinator or the research agent, it adds this server to
+the agent's `config.yaml` as `open_crypto_agent`, with the URL
+`http://127.0.0.1:<port>/mcp/`. Workers do not get it.
+
+| Tool | What it does |
+| --- | --- |
+| `list_agents` | The agents, with id, role, name, harness, and status. `role` filters |
+| `list_harnesses` | The harnesses, and if each one is ready |
+| `create_agent` | Create a research agent or a worker, with an optional first message. Agents cannot create coordinators |
+| `send_to_agent` | Send a message to an agent. It does not wait for the answer |
+| `read_agent` | The status and the last messages of an agent |
+
+The number of workers has a limit (5 by default). `create_agent` fails for
+a worker when the limit is reached. A person can still create more workers
+in the app. To change the limit, start the app with
+`python -m open_crypto_agent --workspace <folder> --max-workers <n>`.
+
+The MCP server only takes requests for `127.0.0.1` or `localhost`, so it
+does not work from other machines, even with `--host 0.0.0.0`.
+
 ### API
 
 | Method | Path | What it does |

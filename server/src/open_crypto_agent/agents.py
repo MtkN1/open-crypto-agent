@@ -33,6 +33,15 @@ WORKSPACE_FILE = "WORKSPACE.md"
 
 PROMPT_FILE = "AGENTS.md"
 
+MCP_ROLES = ("coordinator", "research")
+"""The roles that get the app's MCP tools (see ``mcp_tools.py``).
+
+Workers do not create agents, so they do not get them.
+"""
+
+MCP_SERVER_KEY = "open_crypto_agent"
+"""The name of the app's MCP server in an agent's ``config.yaml``."""
+
 type Speaker = Literal["user", "assistant", "error"]
 
 
@@ -145,7 +154,11 @@ def agent_name(role: str, harness: str) -> str:
 
 
 def bundle_agent(
-    path: Path, role: str, harness: str, workspace_rules: Path | None = None
+    path: Path,
+    role: str,
+    harness: str,
+    workspace_rules: Path | None = None,
+    mcp_url: str | None = None,
 ) -> bytes:
     """Pack the agent directory of ``role`` into a gzipped tarball.
 
@@ -155,6 +168,9 @@ def bundle_agent(
 
     If ``workspace_rules`` is a file, its text goes at the end of
     ``AGENTS.md``, so every role follows the same workspace rules.
+
+    If ``mcp_url`` is set, this adds the app's MCP server at that URL to
+    ``config.yaml``. Then ``config.yaml`` must not have a ``tools`` block.
     """
     config_path = path / "config.yaml"
     if not config_path.is_file():
@@ -163,6 +179,9 @@ def bundle_agent(
     config = config_path.read_text()
     if any(line.startswith("executor:") for line in config.splitlines()):
         msg = f"{config_path} must not set executor; the app sets the harness"
+        raise AgentError(msg)
+    if mcp_url and any(line.startswith("tools:") for line in config.splitlines()):
+        msg = f"{config_path} must not set tools; the app adds its MCP server"
         raise AgentError(msg)
     lines = config.splitlines()
     if f"name: {role}" not in lines:
@@ -176,6 +195,8 @@ def bundle_agent(
         config.rstrip("\n")
         + f"\n\nexecutor:\n  type: omnigent\n  config:\n    harness: {harness}\n"
     )
+    if mcp_url:
+        config += f"\ntools:\n  {MCP_SERVER_KEY}:\n    type: mcp\n    url: {mcp_url}\n"
     prompt_path = path / PROMPT_FILE
     prompt = prompt_path.read_text() if prompt_path.is_file() else ""
     if workspace_rules is not None and workspace_rules.is_file():
@@ -342,20 +363,23 @@ class Agents:
     """The agents of this app, on an Omnigent server.
 
     ``agents_dir`` is the ``agents/`` folder: one folder per role, and the
-    shared ``WORKSPACE.md``.
+    shared ``WORKSPACE.md``. ``mcp_url`` is where the coordinator and
+    research agents reach the app's MCP tools. ``None`` leaves them out.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keyword-only settings.
         self,
         client: OmnigentClient,
         *,
         base_url: str,
         agents_dir: Path,
         workspace: str,
+        mcp_url: str | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = client
         self._agents_dir = agents_dir
+        self._mcp_url = mcp_url
         self._workspace = workspace
         # omnigent-client has no calls for agents, hosts, model options, and
         # session titles, so this client calls those Omnigent routes directly.
@@ -525,6 +549,7 @@ class Agents:
             role,
             harness,
             workspace_rules=self._agents_dir / WORKSPACE_FILE,
+            mcp_url=self._mcp_url if role in MCP_ROLES else None,
         )
         response = await self._http.post(
             "/v1/agents",
