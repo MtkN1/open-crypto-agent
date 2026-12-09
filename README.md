@@ -159,7 +159,7 @@ The app does not create anything when it starts. The web client:
    button is shown.
 2. on "New coordinator", shows the harnesses (`GET /api/harnesses`) and
    their models (`GET /api/harnesses/{harness}/models`), and lets the
-   person pick a harness, a model, and a name.
+   person pick a harness, a model, a reasoning effort, and a name.
 3. creates the coordinator with `POST /api/coordinators`.
 4. then chats with it. The URL has the coordinator id (`/c/<id>`).
 
@@ -169,7 +169,7 @@ the Omnigent server as `coordinator-<harness>` (for example
 Each harness needs its own agent, because a session follows the latest
 version of its agent. Then the app creates a session labeled
 `oca.role=coordinator` and `oca.harness=<harness>` on an online host. You
-can rename it and change the model later. You cannot change the harness
+can rename it and change the model and the reasoning effort later. You cannot change the harness
 of a session. Deleting a coordinator deletes its Omnigent session for good.
 
 Each coordinator session gets the workspace as its working directory. The
@@ -182,9 +182,9 @@ session keeps the folder it got when you created it.
 | `GET` | `/api/harnesses` | Harnesses you can pick, with their status on the host |
 | `GET` | `/api/harnesses/{harness}/models` | Models for a harness. Empty if the harness cannot list them |
 | `GET` | `/api/coordinators` | All coordinators, newest first. `model` is always `null` here |
-| `POST` | `/api/coordinators` | Create one: `{"harness": "...", "name": "...", "model": "..."}`. `model` is optional |
+| `POST` | `/api/coordinators` | Create one: `{"harness": "...", "name": "...", "model": "...", "effort": "..."}`. `model` and `effort` are optional |
 | `GET` | `/api/coordinators/{id}` | One coordinator, with its model |
-| `PATCH` | `/api/coordinators/{id}` | Rename or change the model: `{"name": "..."}`, `{"model": "..."}`, or both. `"model": null` uses the harness default |
+| `PATCH` | `/api/coordinators/{id}` | Rename, or change the model or the effort: send any of `{"name": "...", "model": "...", "effort": "..."}`. `null` for `model` or `effort` uses the harness default |
 | `DELETE` | `/api/coordinators/{id}` | Delete it and its chat for good. Returns `204` |
 | `GET` | `/api/coordinators/{id}/messages` | The chat history, oldest first |
 | `POST` | `/api/coordinators/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
@@ -197,8 +197,25 @@ agents, the same list the Omnigent web UI shows. `status` is `ready`,
 `needs-auth`, `binary-missing`, or `unavailable`. `label` is the name
 Omnigent gives the harness, or `null`.
 
+### Reasoning effort
+
+`efforts` on a harness and on a model is the list of reasoning efforts it
+takes, weakest first, for example `["low", "medium", "high", "xhigh", "max"]`
+for Claude. It comes from Omnigent. Some harnesses (like `codex-native`)
+list efforts for each model. The others do not, so each model gets the
+list of its harness. An empty list means the harness takes no effort, and
+the web client then hides the choice.
+
+The app sends the effort to Omnigent as the session's `reasoning_effort`.
+A new coordinator starts with it (`claude-native` starts Claude Code with
+`--effort <effort>`). A change during the chat goes to the running harness
+(`claude-native` gets `/effort <effort>` typed in its terminal; Claude Code
+then also saves it as its own default). Going back to the default does not
+change a running `claude-native` terminal; it applies the next time the
+terminal starts.
+
 The coordinator looks like
-`{"id": "...", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "status": "idle", "created_at": 1796746784}`.
+`{"id": "...", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784}`.
 
 A message looks like
 `{"id": "...", "role": "user", "text": "...", "created_at": 1796746784}`.

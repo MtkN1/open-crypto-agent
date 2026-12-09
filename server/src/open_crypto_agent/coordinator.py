@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
+from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
 if TYPE_CHECKING:
@@ -32,26 +33,35 @@ class Harness:
 
     ``status`` is ``ready``, ``needs-auth``, ``binary-missing``, or
     ``unavailable``, as the Omnigent host reports it. ``label`` is the
-    name Omnigent gives the harness, if it gives one.
+    name Omnigent gives the harness, if it gives one. ``efforts`` are the
+    reasoning efforts the harness takes, weakest first. Empty if it takes none.
     """
 
     id: str
     status: str
     label: str | None = None
+    efforts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Model:
-    """A model a harness can use."""
+    """A model a harness can use.
+
+    ``efforts`` are the reasoning efforts this model takes, weakest first.
+    """
 
     id: str
     name: str
     default: bool = False
+    efforts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class CoordinatorInfo:
-    """One coordinator. ``model`` is ``None`` for the harness default."""
+    """One coordinator.
+
+    ``model`` and ``effort`` are ``None`` for the harness default.
+    """
 
     id: str
     name: str
@@ -59,6 +69,7 @@ class CoordinatorInfo:
     model: str | None
     status: str
     created_at: int
+    effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +173,41 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     info = tarfile.TarInfo(name)
     info.size = len(data)
     tar.addfile(info, io.BytesIO(data))
+
+
+def harness_efforts(harness: str) -> tuple[str, ...]:
+    """Return the reasoning efforts ``harness`` takes, weakest first.
+
+    This is the list Omnigent itself checks against. A harness Omnigent does
+    not know gets an empty list, so the app does not offer a choice for it.
+    """
+    known = efforts_for_harness(harness) or frozenset()
+    return tuple(effort for effort in EFFORT_ORDER if effort in known)
+
+
+def model_efforts(row: dict[str, Any], harness: str) -> tuple[str, ...]:
+    """Return the reasoning efforts of one ``model-options`` row.
+
+    Some harnesses (like ``codex-native``) list the efforts of each model.
+    The others do not, so the model takes all the efforts of its harness.
+    """
+    listed = [
+        option.get("reasoningEffort")
+        for option in row.get("supportedReasoningEfforts") or []
+        if isinstance(option, dict)
+    ]
+    found = tuple(e for e in dict.fromkeys(listed) if isinstance(e, str) and e)
+    return found or harness_efforts(harness)
+
+
+def _check_effort(harness: str, effort: str | None) -> None:
+    if effort is None:
+        return
+    efforts = harness_efforts(harness)
+    if effort not in efforts:
+        allowed = ", ".join(efforts) or "none"
+        msg = f"{harness} does not take effort {effort!r} (it takes: {allowed})"
+        raise CoordinatorError(msg)
 
 
 def harness_status(value: object) -> str:
@@ -316,6 +362,7 @@ class Coordinators:
                 id=name,
                 status=harness_status(readiness.get(name)),
                 label=labels.get(name),
+                efforts=harness_efforts(name),
             )
             for name in names
         ]
@@ -346,6 +393,7 @@ class Coordinators:
                 id=str(row.get("model") or row["id"]),
                 name=str(row.get("displayName") or row["id"]),
                 default=bool(row.get("isDefault")),
+                efforts=model_efforts(row, harness),
             )
             for row in response.json().get("models") or []
             if isinstance(row, dict) and row.get("id")
@@ -365,6 +413,7 @@ class Coordinators:
                 model=None,
                 status=item.status,
                 created_at=item.created_at,
+                effort=item.reasoning_effort,
             )
             for item in sessions
             if item.labels.get(LABEL_KEY) == LABEL_VALUE and not item.archived
@@ -390,16 +439,25 @@ class Coordinators:
             model=session.model_override or session.llm_model,
             status=session.status,
             created_at=session.created_at,
+            effort=session.reasoning_effort,
         )
 
     async def create(
-        self, harness: str, model: str | None, name: str
+        self,
+        harness: str,
+        model: str | None,
+        name: str,
+        effort: str | None = None,
     ) -> CoordinatorInfo:
-        """Create a coordinator on ``harness``, named ``name``."""
+        """Create a coordinator on ``harness``, named ``name``.
+
+        ``model`` and ``effort`` are ``None`` for the harness default.
+        """
         known = {h.id for h in await self.harnesses()}
         if harness not in known:
             msg = f"unknown harness {harness!r}"
             raise CoordinatorError(msg)
+        _check_effort(harness, effort)
         agent_id = await self._install_agent(harness)
         host_id = (await self._host())["host_id"]
         session = await self._client.sessions.create_from_agent_id(
@@ -408,6 +466,9 @@ class Coordinators:
             labels={LABEL_KEY: LABEL_VALUE, HARNESS_LABEL_KEY: harness},
             workspace=self._workspace,
             host_id=host_id,
+            # Set before the harness starts, so a native terminal like
+            # claude-native starts with `--effort <effort>`.
+            reasoning_effort=effort,
         )
         if model:
             return await self.set_model(session.id, model)
@@ -446,6 +507,23 @@ class Coordinators:
         # which would also start a new turn.
         await self._client.sessions.set_model_override(
             coordinator_id, model_override=model, silent=True
+        )
+        return await self.get(coordinator_id)
+
+    async def set_effort(
+        self, coordinator_id: str, effort: str | None
+    ) -> CoordinatorInfo:
+        """Change the reasoning effort. ``None`` goes back to the default.
+
+        Not silent: Omnigent passes the change to a running harness. For
+        claude-native it types ``/effort <effort>`` in the terminal. Unlike a
+        model change, this adds no message to the chat.
+        """
+        info = await self.get(coordinator_id)
+        if info.harness is not None:
+            _check_effort(info.harness, effort)
+        await self._client.sessions.set_reasoning_effort(
+            coordinator_id, reasoning_effort=effort
         )
         return await self.get(coordinator_id)
 

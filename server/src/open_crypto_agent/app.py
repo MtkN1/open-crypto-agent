@@ -43,11 +43,14 @@ class CoordinatorService(Protocol):
     async def list_all(self) -> list[CoordinatorInfo]: ...
     async def get(self, coordinator_id: str) -> CoordinatorInfo: ...
     async def create(
-        self, harness: str, model: str | None, name: str
+        self, harness: str, model: str | None, name: str, effort: str | None = None
     ) -> CoordinatorInfo: ...
     async def rename(self, coordinator_id: str, name: str) -> CoordinatorInfo: ...
     async def set_model(
         self, coordinator_id: str, model: str | None
+    ) -> CoordinatorInfo: ...
+    async def set_effort(
+        self, coordinator_id: str, effort: str | None
     ) -> CoordinatorInfo: ...
     async def delete(self, coordinator_id: str) -> None: ...
     async def messages(self, coordinator_id: str) -> list[ChatMessage]: ...
@@ -99,12 +102,14 @@ class HarnessOut(BaseModel):
     id: str
     status: str
     label: str | None = None
+    efforts: list[str]
 
 
 class ModelOut(BaseModel):
     id: str
     name: str
     default: bool
+    efforts: list[str]
 
 
 class CoordinatorOut(BaseModel):
@@ -112,6 +117,7 @@ class CoordinatorOut(BaseModel):
     name: str
     harness: str | None
     model: str | None
+    effort: str | None
     status: str
     created_at: int
 
@@ -119,14 +125,19 @@ class CoordinatorOut(BaseModel):
 class CreateIn(BaseModel):
     harness: str = Field(min_length=1)
     model: str | None = None
+    effort: str | None = None
     name: str = Field(min_length=1, max_length=100)
 
 
 class UpdateIn(BaseModel):
-    """Send only what changes. ``"model": null`` means the harness default."""
+    """Send only what changes.
+
+    ``"model": null`` and ``"effort": null`` mean the harness default.
+    """
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     model: str | None = None
+    effort: str | None = None
 
 
 class MessageOut(BaseModel):
@@ -168,8 +179,10 @@ async def list_coordinators(request: Request) -> list[CoordinatorOut]:
 
 @app.post("/api/coordinators", status_code=201)
 async def create_coordinator(body: CreateIn, request: Request) -> CoordinatorOut:
-    """Create a coordinator with a harness, a name, and, if given, a model."""
-    info = await _service(request).create(body.harness, body.model, body.name)
+    """Create a coordinator with a harness, a name, and maybe a model and effort."""
+    info = await _service(request).create(
+        body.harness, body.model, body.name, body.effort
+    )
     return CoordinatorOut(**asdict(info))
 
 
@@ -183,13 +196,15 @@ async def get_coordinator(coordinator_id: str, request: Request) -> CoordinatorO
 async def update_coordinator(
     coordinator_id: str, body: UpdateIn, request: Request
 ) -> CoordinatorOut:
-    """Rename a coordinator or change its model."""
+    """Rename a coordinator, or change its model or reasoning effort."""
     service = _service(request)
     info = await service.get(coordinator_id)
     if body.name is not None:
         info = await service.rename(coordinator_id, body.name)
     if "model" in body.model_fields_set:
         info = await service.set_model(coordinator_id, body.model)
+    if "effort" in body.model_fields_set:
+        info = await service.set_effort(coordinator_id, body.effort)
     return CoordinatorOut(**asdict(info))
 
 
