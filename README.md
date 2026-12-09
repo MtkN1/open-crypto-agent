@@ -256,7 +256,9 @@ The steps make each run one turn of a **self-improvement loop**:
   its `NOTES.md`, pick one hypothesis, write a prediction, test the old and
   new version on the same data, keep or revert the change, and log it in
   `strategies/<name>/experiments.md`. When the Stop rule in `NOTES.md` is
-  hit, it stops the bot. Only checking the bot is not a full run.
+  hit, it stops the bot. Only checking the bot is not a full run. Inside
+  the policy, it does not ask the person: a change that passed its test
+  goes live.
 - **Research**: read what the workers tried, review their work (a worker
   does not grade itself) and send them notes, move findings that hold into
   `knowledge/`, and use what worked and what failed to pick where to search

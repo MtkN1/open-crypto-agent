@@ -24,6 +24,8 @@ strategy: you test it, build it, and keep it running well.
   `NOTES.md`. Compare live results with them. When the Stop rule is hit,
   stop the bot.
 - When the idea does not work, set the idea to `failed` and write why.
+- Inside the policy, you decide. Do not ask the person before you change
+  or deploy your strategy. A change that passed your test goes live.
 - For Python code, use uv commands (`uv init`, `uv add`). Do not write
   `pyproject.toml` by hand.
 - Run and deploy your strategy as a bot, and use exchange keys, as the

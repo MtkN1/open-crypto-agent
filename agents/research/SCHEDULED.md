@@ -1,7 +1,8 @@
 # Scheduled run: research
 
 Each scheduled run turns the research side of the improvement loop. You
-learn from the results of all strategies, not only from new sources.
+learn from the results of all strategies, not only from new sources. No
+person is watching: decide on your own, and do not wait for a reply.
 
 1. **Read the results.** Find what changed since your last run, for
    example with `git log --since` and `git diff`: each strategy's
