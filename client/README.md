@@ -12,6 +12,7 @@ It follows the Omnigent web UI, but much smaller:
 - [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
   Message Scroller, Message, Bubble, Input Group, and Dialog
 - [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
+- [LobeHub icons](https://github.com/lobehub/lobe-icons) (MIT) for harness logos
 
 shadcn/ui copies component code into `client/src/components/ui/`. You own that code.
 Add more components with `pnpm dlx shadcn@latest add <name>`.
@@ -50,6 +51,7 @@ pnpm build          # type check and build into client/dist/
 client/src/
   App.tsx                                The layout: left pane and chat pane
   lib/api.ts                             Calls to the FastAPI app
+  lib/harnesses.ts                       Harness names, logos, and order
   components/app-sidebar.tsx             The left pane
   components/chat-screen.tsx             Chat with the coordinator. Turned off until it exists
   components/create-coordinator-dialog.tsx  Pick a harness and model, create the coordinator

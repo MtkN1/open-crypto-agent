@@ -1,8 +1,10 @@
 import { MessageSquareIcon, PlusIcon } from "lucide-react"
 
+import { HarnessIcon } from "@/components/harness-icon"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { Coordinator } from "@/lib/api"
+import { harnessInfo } from "@/lib/harnesses"
 
 /** The left pane. `coordinator` is `undefined` while it loads. */
 export function AppSidebar({
@@ -39,9 +41,14 @@ export function AppSidebar({
           >
             <MessageSquareIcon className="size-4 shrink-0" />
             <span className="truncate">Coordinator</span>
-            <span className="ml-auto truncate text-xs text-muted-foreground">
-              {coordinator.harness}
-            </span>
+            {coordinator.harness && (
+              <span className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <HarnessIcon id={coordinator.harness} className="size-3.5" />
+                <span className="truncate">
+                  {harnessInfo(coordinator.harness).label}
+                </span>
+              </span>
+            )}
           </div>
         )}
       </nav>

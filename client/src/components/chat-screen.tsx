@@ -2,6 +2,7 @@ import * as React from "react"
 import { ArrowUpIcon, CircleAlertIcon, PlusIcon } from "lucide-react"
 import { Streamdown } from "streamdown"
 
+import { HarnessIcon } from "@/components/harness-icon"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import {
@@ -38,6 +39,7 @@ import {
   type Coordinator,
   type Model,
 } from "@/lib/api"
+import { harnessInfo } from "@/lib/harnesses"
 
 const DEFAULT_MODEL = "__default__"
 
@@ -240,9 +242,12 @@ function CoordinatorHeader({
   return (
     <header className="flex h-12 items-center gap-3 border-b px-4">
       <h1 className="font-medium">Coordinator</h1>
-      <span className="text-sm text-muted-foreground">
-        {coordinator.harness}
-      </span>
+      {coordinator.harness && (
+        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <HarnessIcon id={coordinator.harness} className="size-4" />
+          {harnessInfo(coordinator.harness).label}
+        </span>
+      )}
       <span className="text-xs text-muted-foreground">{status}</span>
       <div className="ml-auto">
         <Select value={current} onValueChange={change}>

@@ -57,6 +57,12 @@ it in one long conversation.
    uv run omnigent start
    ```
 
+   On Linux, the Claude Code harness (`claude-native`) also needs
+   [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) for
+   the Omnigent sandbox. Without it, the harness fails before Claude
+   starts. Install it with your package manager, for example
+   `sudo apt install bubblewrap`.
+
 2. Start the app:
 
    ```sh

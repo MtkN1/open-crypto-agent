@@ -1,5 +1,7 @@
 import * as React from "react"
+import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react"
 
+import { HarnessIcon } from "@/components/harness-icon"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -10,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   Select,
   SelectContent,
@@ -26,15 +29,16 @@ import {
   type Harness,
   type Model,
 } from "@/lib/api"
+import {
+  harnessInfo,
+  isReady,
+  isSelectable,
+  sortHarnesses,
+  STATUS_TEXT,
+} from "@/lib/harnesses"
+import { cn } from "@/lib/utils"
 
 const DEFAULT_MODEL = "__default__"
-
-const STATUS_TEXT: Record<string, string> = {
-  ready: "ready",
-  "needs-auth": "needs sign-in",
-  "binary-missing": "not installed",
-  unavailable: "not available",
-}
 
 export function CreateCoordinatorDialog({
   open,
@@ -51,6 +55,7 @@ export function CreateCoordinatorDialog({
   const [model, setModel] = React.useState<string>(DEFAULT_MODEL)
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [showMore, setShowMore] = React.useState(false)
 
   // Load the harnesses each time the dialog opens, so the status is fresh.
   React.useEffect(() => {
@@ -60,12 +65,12 @@ export function CreateCoordinatorDialog({
       .then((list) => {
         if (!active) return
         setError(null)
-        setHarnesses(list)
-        // Start with a harness that works, or one that only needs sign-in.
-        const first =
-          list.find((h) => h.status === "ready") ??
-          list.find((h) => h.status === "needs-auth") ??
-          list[0]
+        const sorted = sortHarnesses(list)
+        setHarnesses(sorted)
+        // Show the harnesses that are not ready only when none is ready.
+        setShowMore(!sorted.some(isReady))
+        // Start with the first one that works, or one that only needs sign-in.
+        const first = sorted.find(isSelectable)
         setHarness((current) => current || first?.id || "")
       })
       .catch((e: Error) => active && setError(e.message))
@@ -108,7 +113,7 @@ export function CreateCoordinatorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <form onSubmit={create} className="flex flex-col gap-4">
+        <form onSubmit={create} className="flex min-w-0 flex-col gap-4">
           <DialogHeader>
             <DialogTitle>Create the coordinator</DialogTitle>
             <DialogDescription>
@@ -116,28 +121,13 @@ export function CreateCoordinatorDialog({
               later, but not the harness.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="harness">Harness</Label>
-            <Select
-              value={harness}
-              onValueChange={setHarness}
-              disabled={!harnesses}
-            >
-              <SelectTrigger id="harness" className="w-full">
-                <SelectValue placeholder="Loading..." />
-              </SelectTrigger>
-              <SelectContent>
-                {harnesses?.map((h) => (
-                  <SelectItem key={h.id} value={h.id}>
-                    {h.id}
-                    <span className="text-muted-foreground">
-                      {STATUS_TEXT[h.status] ?? h.status}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <HarnessPicker
+            harnesses={harnesses}
+            value={harness}
+            onChange={setHarness}
+            showMore={showMore}
+            onShowMoreChange={setShowMore}
+          />
           <div className="flex flex-col gap-2">
             <Label htmlFor="model">Model</Label>
             <Select value={model} onValueChange={setModel} disabled={!harness}>
@@ -165,5 +155,116 @@ export function CreateCoordinatorDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function HarnessPicker({
+  harnesses,
+  value,
+  onChange,
+  showMore,
+  onShowMoreChange,
+}: {
+  harnesses: Harness[] | null
+  value: string
+  onChange: (id: string) => void
+  showMore: boolean
+  onShowMoreChange: (show: boolean) => void
+}) {
+  if (!harnesses) {
+    return (
+      <div className="flex justify-center py-6">
+        <Spinner />
+      </div>
+    )
+  }
+  const ready = harnesses.filter(isReady)
+  const others = harnesses.filter((h) => !isReady(h))
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Label id="harness-label">Harness</Label>
+      {ready.length === 0 && (
+        <p className="flex items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+          <span>
+            No harness is ready on this machine. Run{" "}
+            <code className="font-mono">omnigent setup</code> on the host, or
+            pick one that only needs sign-in.
+          </span>
+        </p>
+      )}
+      <RadioGroup
+        aria-labelledby="harness-label"
+        value={value}
+        onValueChange={onChange}
+        // Keep the dialog inside the window when every harness is shown.
+        className="-mx-1 flex max-h-[min(24rem,50svh)] min-w-0 flex-col gap-1.5 overflow-y-auto px-1 py-0.5"
+      >
+        {ready.map((h) => (
+          <HarnessOption key={h.id} harness={h} checked={h.id === value} />
+        ))}
+        {others.length > 0 && (
+          <button
+            type="button"
+            className="flex items-center gap-1 self-start py-1 text-xs text-muted-foreground hover:text-foreground"
+            aria-expanded={showMore}
+            onClick={() => onShowMoreChange(!showMore)}
+          >
+            <ChevronDownIcon
+              className={cn(
+                "size-3.5 transition-transform",
+                !showMore && "-rotate-90"
+              )}
+            />
+            {showMore ? "Hide" : "Show"} {others.length} more that need setup
+          </button>
+        )}
+        {showMore &&
+          others.map((h) => (
+            <HarnessOption key={h.id} harness={h} checked={h.id === value} />
+          ))}
+      </RadioGroup>
+    </div>
+  )
+}
+
+function HarnessOption({
+  harness,
+  checked,
+}: {
+  harness: Harness
+  checked: boolean
+}) {
+  const info = harnessInfo(harness.id)
+  const disabled = !isSelectable(harness)
+  const id = `harness-${harness.id}`
+  return (
+    <label
+      htmlFor={id}
+      className={cn(
+        "flex items-center gap-3 rounded-lg border px-3 transition-colors",
+        disabled ? "py-1.5" : "py-2",
+        disabled
+          ? "cursor-not-allowed opacity-50"
+          : "cursor-pointer hover:bg-muted/50",
+        checked && "border-primary bg-muted/50"
+      )}
+    >
+      <RadioGroupItem id={id} value={harness.id} disabled={disabled} />
+      <HarnessIcon id={harness.id} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium">{info.label}</span>
+        {!disabled && (
+          <span className="truncate text-xs text-muted-foreground">
+            {info.note ?? harness.id}
+          </span>
+        )}
+      </span>
+      {!isReady(harness) && (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {STATUS_TEXT[harness.status] ?? harness.status}
+        </span>
+      )}
+    </label>
   )
 }
