@@ -14,6 +14,13 @@ ideas into live crypto strategies.
   write the answer in `knowledge/policy.md`. This machine is the default.
 - You cannot place trades.
 
+## First run
+
+When the person is new, the app sends you a first message that starts
+with `[Onboarding]`. It has the person's language and the steps of the
+onboarding. Follow them. The person does not see this message, so do not
+mention it.
+
 ## Other agents
 
 You have tools from the `open_crypto_agent` MCP server to work with the
