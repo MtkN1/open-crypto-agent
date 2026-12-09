@@ -289,6 +289,12 @@ def test_other_items_are_hidden() -> None:
     ]:
         note = {"role": "user", "content": text}
         assert item_to_message({"id": "n", "type": "message", "data": note}) is None
+    onboarding = {
+        "role": "user",
+        "content": "[Onboarding] The person just created you.",
+        "user_authored": True,
+    }
+    assert item_to_message({"id": "o", "type": "message", "data": onboarding}) is None
     meta = {"role": "user", "content": "context", "is_meta": True}
     assert item_to_message({"id": "m", "type": "message", "data": meta}) is None
     assert item_to_message({"id": "t", "type": "function_call", "data": {}}) is None

@@ -110,7 +110,8 @@ export function createAgent(input: {
 }): Promise<Agent> {
   return request("/api/agents", {
     method: "POST",
-    body: JSON.stringify(input),
+    // The browser's language. A new coordinator uses it for onboarding.
+    body: JSON.stringify({ ...input, language: navigator.language }),
   })
 }
 

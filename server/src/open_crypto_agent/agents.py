@@ -16,6 +16,8 @@ import httpx2
 from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
+from open_crypto_agent.onboarding import ONBOARDING_PREFIX
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
     from pathlib import Path
@@ -401,6 +403,9 @@ def _is_person_text(data: dict[str, Any], text: str) -> bool:
     the way the Omnigent web UI does it: hide ``is_meta`` context and
     Omnigent's own notes, and show everything else.
     """
+    if text.startswith(ONBOARDING_PREFIX):
+        # The app's first message to a new coordinator. See onboarding.py.
+        return False
     if data.get("user_authored") is True:
         return True
     if data.get("is_meta") is True:
