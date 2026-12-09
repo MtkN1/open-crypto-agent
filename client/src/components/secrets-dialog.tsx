@@ -211,7 +211,11 @@ function SecretForm({
   }
 
   return (
-    <form onSubmit={save} className="flex flex-col gap-3 border-t pt-4">
+    <form
+      onSubmit={save}
+      autoComplete="off"
+      className="flex flex-col gap-3 border-t pt-4"
+    >
       <div className="flex flex-col gap-2">
         <Label id="secret-kind-label">Kind</Label>
         <RadioGroup
@@ -260,9 +264,19 @@ function SecretForm({
           </Label>
           <Input
             id={`secret-${field.name}`}
-            type={field.secret ? "password" : "text"}
-            autoComplete={field.secret ? "new-password" : "off"}
+            // A text field drawn with dots, not type="password", so the
+            // browser does not offer to save or generate a password.
+            type="text"
+            className={cn(field.secret && "[-webkit-text-security:disc]")}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
             spellCheck={false}
+            // Ask password managers (1Password, LastPass, Bitwarden) to skip it.
+            data-1p-ignore
+            data-lpignore="true"
+            data-bwignore
+            data-form-type="other"
             value={values[field.name] ?? ""}
             onChange={(e) =>
               setValues((v) => ({ ...v, [field.name]: e.target.value }))
