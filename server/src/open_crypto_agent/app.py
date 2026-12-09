@@ -156,7 +156,9 @@ async def _agents(app: FastAPI) -> AsyncGenerator[None]:
     except BackupError as error:
         log.warning("the workspace is not a Git repository: %s", error)
     backups = asyncio.create_task(_back_up_often(app))
-    scheduled_runs = asyncio.create_task(Scheduler(lambda: app.state.agents).run())
+    scheduled_runs = asyncio.create_task(
+        Scheduler(lambda: app.state.agents, agents_dir=AGENTS_DIR).run()
+    )
     url = DEFAULT_OMNIGENT_URL
     port = getattr(app.state, "port", DEFAULT_PORT)
     async with OmnigentClient(base_url=url) as client:

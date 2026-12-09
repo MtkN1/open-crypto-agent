@@ -70,6 +70,16 @@ which live in the home folder that the sandbox hides.
 
 PROMPT_FILE = "AGENTS.md"
 
+SCHEDULED_FILE = "SCHEDULED.md"
+"""The steps of a scheduled run, in a role's folder, like ``agents/worker/``.
+
+The scheduler adds them to each scheduled run message, not to the prompt,
+so they do not count against the prompt size limit.
+"""
+
+SCHEDULED_PREFIX = "[Scheduled run]"
+"""How a scheduled run message starts. The chat shows only its first part."""
+
 MCP_ROLES = ("coordinator", "research")
 """The roles that get the app's MCP tools (see ``mcp_tools.py``).
 
@@ -519,6 +529,10 @@ def _message(
     shown = role == "assistant" or (role == "user" and _is_person_text(data, text))
     if not shown or not text:
         return None
+    if role == "user" and text.startswith(SCHEDULED_PREFIX):
+        # The steps after the first paragraph are for the agent. They are
+        # long and the same each time, so the chat leaves them out.
+        text = text.split("\n\n", 1)[0]
     return ChatMessage(id=item_id, role=role, text=text, created_at=created)
 
 

@@ -308,6 +308,20 @@ def test_other_items_are_hidden() -> None:
     assert item_to_message(system) is None
 
 
+def test_scheduled_run_shows_only_its_first_paragraph() -> None:
+    head = "[Scheduled run] 2026-12-09 12:00 UTC. Follow the steps."
+    text = head + "\n\n# Steps\n\n1. Check."
+    data = {"role": "user", "content": text, "user_authored": True}
+    message = item_to_message({"id": "r", "type": "message", "data": data})
+    assert message is not None
+    assert message.text == head
+    # The person's own messages keep all their paragraphs.
+    data = {"role": "user", "content": "One.\n\nTwo.", "user_authored": True}
+    message = item_to_message({"id": "p", "type": "message", "data": data})
+    assert message is not None
+    assert message.text == "One.\n\nTwo."
+
+
 def test_stream_events() -> None:
     delta = SimpleNamespace(type="response.output_text.delta", delta="He")
     assert stream_event_to_chat_event(delta) == TextDelta(delta="He")

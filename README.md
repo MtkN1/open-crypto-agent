@@ -237,14 +237,34 @@ files and logins you are fine to give to the agents.
 
 The app can wake an agent on its own, so research agents and workers go on
 with their work while nobody is watching. When an agent's schedule is on,
-the app sends it a short message every few minutes, in its own chat:
+the app sends it a message every few minutes, in its own chat:
 
 ```
 [Scheduled run] 2026-12-09 17:30 JST. This message comes every 30 minutes, ...
 ```
 
-The agent then goes on with its work, as the "Scheduled runs" part of its
-`AGENTS.md` says. It stays in the same chat, so it keeps its context.
+The message also has the steps for the run, from
+`agents/<role>/SCHEDULED.md`. The chat shows only the first line. The steps
+are in the message and not in `AGENTS.md`, because the prompt has a size
+limit, and because the steps work best right where the run starts. The app
+reads the file on each run, so a change reaches agents that already run.
+The agent stays in the same chat, so it keeps its context.
+
+The steps make each run one turn of a **self-improvement loop**:
+
+- **Worker**: check the bot, compare live results with the Expectations in
+  its `NOTES.md`, pick one hypothesis, write a prediction, test the old and
+  new version on the same data, keep or revert the change, and log it in
+  `strategies/<name>/experiments.md`. When the Stop rule in `NOTES.md` is
+  hit, it stops the bot. Only checking the bot is not a full run. Inside
+  the policy, it does not ask the person: a change that passed its test
+  goes live.
+- **Research**: read what the workers tried, review their work (a worker
+  does not grade itself) and send them notes, move findings that hold into
+  `knowledge/`, and use what worked and what failed to pick where to search
+  next.
+- **Coordinator**: check that the loop turns, and nudge agents that only
+  report status.
 
 - New research agents and workers have it **on, every 30 minutes**. New
   coordinators have it off. You can pick another choice in "New agent".

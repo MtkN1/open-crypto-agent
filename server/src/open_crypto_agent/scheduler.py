@@ -3,9 +3,11 @@
 Each agent has a :class:`~open_crypto_agent.agents.Schedule`, kept in its
 Omnigent session labels. While the app runs, :class:`Scheduler` looks at
 all agents every :data:`TICK` seconds. When an agent's time has come, it
-sends the agent a short message (:func:`wake_message`), like a person
-would. The agent then goes on with its work in the same chat, so it keeps
-its context and the prompt cache.
+sends the agent a message (:func:`wake_message`), like a person would.
+The message has the steps of the run for the agent's role, from
+``agents/<role>/SCHEDULED.md``: the improvement loop. The agent then goes
+on with its work in the same chat, so it keeps its context and the prompt
+cache.
 
 If the agent is still busy at that time, the run is skipped. The next run
 comes one interval later.
@@ -20,10 +22,11 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
-from open_crypto_agent.agents import AgentError
+from open_crypto_agent.agents import SCHEDULED_FILE, SCHEDULED_PREFIX, AgentError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from open_crypto_agent.agents import AgentInfo
 
@@ -47,17 +50,40 @@ class ScheduledAgents(Protocol):
     async def send(self, agent_id: str, text: str) -> str: ...
 
 
-def wake_message(agent: AgentInfo, now: float) -> str:
-    """Return the message a scheduled run sends to ``agent``."""
+def wake_message(agent: AgentInfo, now: float, steps: str | None = None) -> str:
+    """Return the message a scheduled run sends to ``agent``.
+
+    ``steps`` is the text of the role's :data:`SCHEDULED_FILE`. Without
+    it, the message points to the agent's own instructions.
+    """
     when = datetime.fromtimestamp(now).astimezone().strftime("%Y-%m-%d %H:%M %Z")
     every = agent.schedule.every
     unit = "minute" if every == 1 else "minutes"
-    return (
-        f"[Scheduled run] {when}. This message comes every {every} {unit}, "
-        "while no person is watching. Go on with your work, as your "
-        'instructions say under "Scheduled runs". '
-        f"Your agent id is {agent.id}."
+    head = (
+        f"{SCHEDULED_PREFIX} {when}. This message comes every {every} {unit}, "
+        "while no person is watching. "
     )
+    tail = f"Your agent id is {agent.id}."
+    if not steps or not steps.strip():
+        return (
+            head + "Go on with your work, as your instructions say under "
+            '"Scheduled runs". ' + tail
+        )
+    return head + "Follow the steps below. " + tail + "\n\n" + steps.strip() + "\n"
+
+
+def read_steps(agents_dir: Path | None, role: str) -> str | None:
+    """Return the scheduled run steps of ``role``, or ``None`` if it has none.
+
+    The file is read on each run, so a change to it reaches agents that
+    already run.
+    """
+    if agents_dir is None:
+        return None
+    try:
+        return (agents_dir / role / SCHEDULED_FILE).read_text()
+    except OSError:
+        return None
 
 
 class Scheduler:
@@ -65,7 +91,8 @@ class Scheduler:
 
     ``get_agents`` returns the agents when the scheduler runs, so the
     scheduler can be made before the app connects to Omnigent. ``clock``
-    returns the time in seconds.
+    returns the time in seconds. ``agents_dir`` is the ``agents/`` folder,
+    with the steps of each role (see :func:`read_steps`).
     """
 
     def __init__(
@@ -73,9 +100,11 @@ class Scheduler:
         get_agents: Callable[[], ScheduledAgents],
         *,
         clock: Callable[[], float] = time.time,
+        agents_dir: Path | None = None,
     ) -> None:
         self._get_agents = get_agents
         self._clock = clock
+        self._agents_dir = agents_dir
         # Agent id -> when the last run was (or when the schedule was first
         # seen). The next run is one interval after this.
         self._last: dict[str, float] = {}
@@ -109,7 +138,8 @@ class Scheduler:
                 )
                 continue
             try:
-                await agents.send(agent.id, wake_message(agent, now))
+                steps = read_steps(self._agents_dir, agent.role)
+                await agents.send(agent.id, wake_message(agent, now, steps))
             except AgentError as error:
                 log.warning("scheduled run of %s failed: %s", agent.id, error)
                 continue
