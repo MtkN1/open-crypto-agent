@@ -44,6 +44,7 @@ from open_crypto_agent.mcp_tools import (
 )
 from open_crypto_agent.onboarding import (
     DEFAULT_LANGUAGE,
+    GUIDE_FILE,
     clean_language,
     language_from_header,
     needs_onboarding,
@@ -383,7 +384,8 @@ async def create_agent(body: CreateIn, request: Request) -> AgentOut:
             or language_from_header(request.headers.get("accept-language"))
             or DEFAULT_LANGUAGE
         )
-        await service.send(info.id, onboarding_message(language))
+        guide = (AGENTS_DIR / "coordinator" / GUIDE_FILE).read_text()
+        await service.send(info.id, onboarding_message(language, guide))
         # Show the agent as busy right away, so the chat waits for its answer.
         info = await service.get(info.id)
     return _agent_out(info)

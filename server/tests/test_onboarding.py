@@ -4,15 +4,21 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from open_crypto_agent.app import app
+from open_crypto_agent.agents import ROLES, bundle_agent
+from open_crypto_agent.app import AGENTS_DIR, app
 from open_crypto_agent.onboarding import (
+    GUIDE_FILE,
+    MAX_PROMPT_BYTES,
     ONBOARDING_PREFIX,
     clean_language,
     language_from_header,
     needs_onboarding,
     onboarding_message,
 )
+from test_agents import read_bundle
 from test_app import FakeAgents, client_with
+
+GUIDE = (AGENTS_DIR / "coordinator" / GUIDE_FILE).read_text()
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -51,11 +57,22 @@ def test_language_from_header() -> None:
     assert language_from_header(None) is None
 
 
-def test_message_names_the_language() -> None:
-    text = onboarding_message("ja-JP")
+def test_message_has_the_language_and_the_steps() -> None:
+    text = onboarding_message("ja-JP", GUIDE)
     assert text.startswith(ONBOARDING_PREFIX)
     assert "`ja-JP`" in text
-    assert '"First run"' in text
+    assert GUIDE.strip() in text
+    assert "Secrets" in text
+
+
+def test_prompts_fit_on_the_claude_command_line() -> None:
+    # claude-native puts the prompt on the command line in tmux, which
+    # refuses a command over about 16 KB. See MAX_PROMPT_BYTES.
+    rules = [AGENTS_DIR / "WORKSPACE.md", AGENTS_DIR / "OPERATIONS.md"]
+    for role in ROLES:
+        bundle = bundle_agent(AGENTS_DIR / role, role, "claude-native", rules=rules)
+        prompt = read_bundle(bundle)["AGENTS.md"]
+        assert len(prompt.encode()) <= MAX_PROMPT_BYTES, role
 
 
 def create(client: TestClient, role: str, **extra: object) -> dict[str, Any]:
@@ -69,7 +86,7 @@ def test_new_coordinator_starts_onboarding(workspace: Path) -> None:
     fake = FakeAgents()
     with client_with(fake) as client:
         agent = create(client, "coordinator", language="ja-JP")
-    assert fake.sent == [(agent["id"], onboarding_message("ja-JP"))]
+    assert fake.sent == [(agent["id"], onboarding_message("ja-JP", GUIDE))]
     assert workspace.is_dir()
 
 
@@ -81,8 +98,8 @@ def test_language_falls_back_to_header_then_english(workspace: Path) -> None:
         del client.headers["Accept-Language"]
         second = create(client, "coordinator")
     assert fake.sent == [
-        (first["id"], onboarding_message("de-DE")),
-        (second["id"], onboarding_message("en")),
+        (first["id"], onboarding_message("de-DE", GUIDE)),
+        (second["id"], onboarding_message("en", GUIDE)),
     ]
     assert workspace.is_dir()
 

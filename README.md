@@ -339,9 +339,15 @@ When you create a coordinator and the workspace has no
 coordinator a first message that starts with `[Onboarding]`, and the
 coordinator starts the chat on its own: it asks if you have a strategy,
 what venues, money, and risk you want, asks you to save your keys in
-Secrets, and ends by creating a research agent or a worker. The
-coordinator's [`AGENTS.md`](agents/coordinator/AGENTS.md) says what it
-asks, under "First run".
+Secrets, and ends by creating a research agent or a worker. The steps are
+in [`agents/coordinator/ONBOARDING.md`](agents/coordinator/ONBOARDING.md),
+and the app puts them in that first message.
+
+The steps are not in the coordinator's prompt on purpose. `claude-native`
+passes the prompt on the `claude` command line in tmux, and tmux refuses a
+command over about 16 KB ("command too long"). So keep each role's prompt,
+with `WORKSPACE.md` and `OPERATIONS.md`, under 12,000 bytes. A test checks
+this.
 
 The onboarding is in your language. The web client sends the browser's
 language (`navigator.language`) as `language`. Without it, the app uses the

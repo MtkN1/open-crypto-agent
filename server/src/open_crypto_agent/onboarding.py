@@ -3,8 +3,13 @@
 When the person creates a coordinator and the workspace has no
 ``knowledge/policy.md`` yet, this is their first time. The app then sends
 the coordinator a first message (:func:`onboarding_message`) so it starts
-the chat on its own, in the person's language. The coordinator's
-``AGENTS.md`` says what to ask, under "First run".
+the chat on its own, in the person's language. The steps of the
+onboarding are in ``agents/coordinator/ONBOARDING.md``.
+
+The steps go in this message, not in the coordinator's prompt. The
+``claude-native`` harness puts the prompt on the ``claude`` command line
+in tmux, and tmux refuses a command over about 16 KB ("command too
+long"). A message has no such limit. See :data:`MAX_PROMPT_BYTES`.
 
 The person's language comes from the web client (``navigator.language``),
 or from the ``Accept-Language`` header of the request.
@@ -15,6 +20,18 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+GUIDE_FILE = "ONBOARDING.md"
+"""The onboarding steps, in the coordinator's folder ``agents/coordinator/``."""
+
+MAX_PROMPT_BYTES = 12_000
+"""The most a role's prompt may have, with the shared rules.
+
+``claude-native`` passes the prompt on the command line, with other long
+arguments, and tmux takes at most about 16 KB in all. A prompt of about
+14 KB failed to start. Put long text that is needed only once in a
+message instead, as onboarding does.
+"""
 
 POLICY_FILE = "knowledge/policy.md"
 """The person's policy. When it exists, onboarding is done."""
@@ -56,12 +73,15 @@ def language_from_header(header: str | None) -> str | None:
     return None
 
 
-def onboarding_message(language: str) -> str:
-    """Return the first message to a new coordinator."""
+def onboarding_message(language: str, guide: str) -> str:
+    """Return the first message to a new coordinator.
+
+    ``guide`` is the text of :data:`GUIDE_FILE`.
+    """
     return (
         f"{ONBOARDING_PREFIX} The person just created you, and this is their "
         f"first time. There is no `{POLICY_FILE}` yet. The language of their "
         f"browser is `{language}`. Speak to them in that language. Start the "
-        'onboarding now, as your instructions say under "First run". This '
-        "message comes from the app. The person does not see it."
+        "onboarding now, with the steps below. This message comes from the "
+        "app. The person does not see it.\n\n" + guide.strip() + "\n"
     )
