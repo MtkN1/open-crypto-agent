@@ -383,6 +383,12 @@ each bot as the pitchfork daemon `bot-<name>`, through
 `python -m open_crypto_agent.bot_runner`. The runner writes the bot output
 to its log, with every saved secret value replaced by `***`.
 
+In the app, **Bots** at the bottom of the sidebar shows how many bots run.
+It opens a list of all bots with their status and log. There you can stop
+a bot, start it again with its saved command, or remove it from the list.
+Bots that an agent runs some other way (in its own shell, or on another
+server) are not in this list.
+
 The workspace is a Git repository. When the app starts, it runs `git init`
 in the workspace if it is not a repository. Every 30 minutes it commits all
 changes and pushes to the `origin` remote, if there is one. It does not
@@ -460,6 +466,7 @@ does not show the `[Onboarding]` message.
 | `POST` | `/api/backup` | Commit and push the workspace now |
 | `GET` | `/api/bots` | The bots and their status |
 | `PUT` | `/api/bots/{name}` | Start or restart a bot: `{"folder": "strategies/x", "command": ["uv", "run", "bot.py"]}`. Only from this machine |
+| `POST` | `/api/bots/{name}/start` | Start a bot again with its saved folder and command |
 | `POST` | `/api/bots/{name}/stop` | Stop a bot |
 | `DELETE` | `/api/bots/{name}` | Stop a bot and remove it from the list. Returns `204` |
 | `GET` | `/api/bots/{name}/logs` | The last lines of the bot log. `?lines=200` |

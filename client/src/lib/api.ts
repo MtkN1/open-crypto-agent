@@ -280,3 +280,44 @@ export function deleteSecret(name: string): Promise<void> {
     method: "DELETE",
   })
 }
+
+/**
+ * A bot: a program that keeps running, like a trading bot. Agents start
+ * bots. The app runs each one as a pitchfork daemon.
+ */
+export type Bot = {
+  name: string
+  /** The folder it runs in, relative to the workspace. */
+  folder: string
+  command: string[]
+  /** The pitchfork status, like `running`, `stopped`, or `errored`. */
+  status: string
+}
+
+function botPath(name: string, rest = ""): string {
+  return `/api/bots/${encodeURIComponent(name)}${rest}`
+}
+
+/** All bots the agents have started, sorted by name. */
+export function listBots(): Promise<Bot[]> {
+  return request("/api/bots")
+}
+
+export function stopBot(name: string): Promise<Bot> {
+  return request(botPath(name, "/stop"), { method: "POST" })
+}
+
+/** Start a bot again with its saved folder and command. */
+export function restartBot(name: string): Promise<Bot> {
+  return request(botPath(name, "/start"), { method: "POST" })
+}
+
+/** Stop a bot and remove it from the list. Its log stays on disk. */
+export function deleteBot(name: string): Promise<void> {
+  return request(botPath(name), { method: "DELETE" })
+}
+
+/** The last `lines` lines of the bot log. Secret values are hidden. */
+export function botLogs(name: string, lines = 200): Promise<string[]> {
+  return request(botPath(name, `/logs?lines=${lines}`))
+}

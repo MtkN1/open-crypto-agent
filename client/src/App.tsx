@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { AppSidebar } from "@/components/app-sidebar"
+import { BotsDialog, isBotRunning } from "@/components/bots-dialog"
 import { ChatScreen } from "@/components/chat-screen"
 import {
   DeleteAgentDialog,
@@ -9,7 +10,14 @@ import {
 import { CreateAgentDialog } from "@/components/create-agent-dialog"
 import { SecretsDialog } from "@/components/secrets-dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { getAgent, listAgents, type Agent, type Role } from "@/lib/api"
+import {
+  getAgent,
+  listAgents,
+  listBots,
+  type Agent,
+  type Bot,
+  type Role,
+} from "@/lib/api"
 import { isWorking } from "@/lib/status"
 
 /** How often to load the list again, in ms. Agents can create agents. */
@@ -57,6 +65,9 @@ export function App() {
   const [renaming, setRenaming] = React.useState<Agent | null>(null)
   const [deleting, setDeleting] = React.useState<Agent | null>(null)
   const [secretsOpen, setSecretsOpen] = React.useState(false)
+  const [botsOpen, setBotsOpen] = React.useState(false)
+  // How many bots run now, for the sidebar. `undefined` until loaded.
+  const [runningBots, setRunningBots] = React.useState<number>()
 
   // True while any agent works. Then the list loads more often.
   const busy = agents?.some((a) => isWorking(a.status)) ?? false
@@ -96,6 +107,28 @@ export function App() {
       window.clearInterval(timer)
     }
   }, [busy])
+
+  React.useEffect(() => {
+    let active = true
+    // Agents start and stop bots, so check them from time to time.
+    function load() {
+      listBots()
+        .then((list) => active && onBots(list))
+        .catch(() => {
+          // Keep the last count.
+        })
+    }
+    load()
+    const timer = window.setInterval(load, REFRESH_MS)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  function onBots(list: Bot[]) {
+    setRunningBots(list.filter((b) => isBotRunning(b.status)).length)
+  }
 
   // Show the agent in the URL. Without one, or when it is gone, show the
   // newest coordinator, or else the newest agent.
@@ -190,6 +223,8 @@ export function App() {
         onRename={setRenaming}
         onDelete={setDeleting}
         onSecrets={() => setSecretsOpen(true)}
+        onBots={() => setBotsOpen(true)}
+        runningBots={runningBots}
       />
       <main className="flex min-w-0 flex-1 flex-col">{main}</main>
       <CreateAgentDialog
@@ -205,6 +240,11 @@ export function App() {
         onRenamed={onChanged}
       />
       <SecretsDialog open={secretsOpen} onOpenChange={setSecretsOpen} />
+      <BotsDialog
+        open={botsOpen}
+        onOpenChange={setBotsOpen}
+        onChange={onBots}
+      />
       <DeleteAgentDialog
         agent={deleting}
         onClose={() => setDeleting(null)}

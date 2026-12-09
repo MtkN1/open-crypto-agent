@@ -161,6 +161,14 @@ class Bots:
             raise BotError(msg)
         return self.get(name)
 
+    def restart(self, name: str) -> BotInfo:
+        """Start a bot again with its saved folder and command."""
+        info = self.get(name)
+        if not info.command:
+            msg = f"the bot {name!r} has no saved command"
+            raise BotError(msg)
+        return self.start(name, info.folder, info.command)
+
     def stop(self, name: str) -> BotInfo:
         """Stop a bot. It stays in the list, so you can start it again."""
         info = self.get(name)
