@@ -40,7 +40,7 @@ def main(
     """Run a bot command and log its output with secrets hidden."""
     store = SecretStore(config_dir() / "secrets.json")
     # The longest first, so a value that holds another is hidden whole.
-    values = sorted(store.values(), key=len, reverse=True)
+    values = sorted(store.hidden_values(), key=len, reverse=True)
     log.parent.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen(  # noqa: S603 - The command comes from the app.
         command,

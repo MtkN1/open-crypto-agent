@@ -87,7 +87,9 @@ def test_runner_hides_secrets_in_the_log(
     from typer.testing import CliRunner  # noqa: PLC0415
 
     monkeypatch.setenv("OPEN_CRYPTO_AGENT_CONFIG_DIR", str(tmp_path / "config"))
-    SecretStore(tmp_path / "config" / "secrets.json").set("key", "s3cret")
+    SecretStore(tmp_path / "config" / "secrets.json").set(
+        "key", "exchange", {"api_key": "public-ish", "api_secret": "s3cret"}
+    )
     log = tmp_path / "bot.log"
     script = "print('using s3cret now')"
     result = CliRunner().invoke(

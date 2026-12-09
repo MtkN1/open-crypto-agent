@@ -11,14 +11,51 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
-import { deleteSecret, listSecrets, saveSecret, type Secret } from "@/lib/api"
+import {
+  deleteSecret,
+  listSecretKinds,
+  listSecrets,
+  saveSecret,
+  type Secret,
+  type SecretKind,
+} from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 
+/** Venues we know, with the kind of secret each one uses. */
+const VENUES: Record<string, string> = {
+  binance: "exchange",
+  bybit: "exchange",
+  kraken: "exchange",
+  gate: "exchange",
+  mexc: "exchange",
+  okx: "exchange-passphrase",
+  bitget: "exchange-passphrase",
+  kucoin: "exchange-passphrase",
+  hyperliquid: "wallet",
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  api_key: "API key",
+  api_secret: "API secret",
+  passphrase: "Passphrase",
+  private_key: "Private key",
+  address: "Address",
+}
+
+const KIND_NOTES: Record<string, string> = {
+  exchange: "Binance, Bybit, Kraken, and most exchanges",
+  "exchange-passphrase": "OKX, Bitget, KuCoin",
+  wallet: "DEX and DeFi, like Hyperliquid",
+}
+
 /**
- * Save the secrets that agents and bots use, like exchange API keys.
- * The values are never shown again. To change one, save it with the same name.
+ * Save the secrets that agents and bots use: exchange API keys and wallet
+ * keys. The values are never shown again. To change one, save it again with
+ * the same name.
  */
 export function SecretsDialog({
   open,
@@ -29,13 +66,13 @@ export function SecretsDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Secrets</DialogTitle>
           <DialogDescription>
-            API keys and wallet keys for agents and bots. Agents use them by
-            name. Values are never shown again. To change one, save it again
-            with the same name.
+            Exchange API keys and wallet keys for agents and bots. Agents use
+            them by name. Values are never shown again. To change one, save it
+            again with the same name.
           </DialogDescription>
         </DialogHeader>
         {open && <SecretsBody />}
@@ -47,12 +84,16 @@ export function SecretsDialog({
 function SecretsBody() {
   // `undefined` while loading.
   const [secrets, setSecrets] = React.useState<Secret[]>()
+  const [kinds, setKinds] = React.useState<SecretKind[]>()
   const [error, setError] = React.useState<string | null>(null)
   const [deleting, setDeleting] = React.useState<string | null>(null)
 
   React.useEffect(() => {
-    listSecrets()
-      .then(setSecrets)
+    Promise.all([listSecrets(), listSecretKinds()])
+      .then(([s, k]) => {
+        setSecrets(s)
+        setKinds(k)
+      })
       .catch((e: Error) => setError(e.message))
   }, [])
 
@@ -77,9 +118,11 @@ function SecretsBody() {
     }
   }
 
+  const kindLabel = (id: string) => kinds?.find((k) => k.id === id)?.label ?? id
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex max-h-60 flex-col gap-1 overflow-y-auto">
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-col gap-1">
         {secrets === undefined && !error && (
           <div className="flex justify-center py-2">
             <Spinner />
@@ -95,11 +138,11 @@ function SecretsBody() {
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-mono">{secret.name}</span>
-              {secret.note && (
-                <span className="truncate text-xs text-muted-foreground">
-                  {secret.note}
-                </span>
-              )}
+              <span className="truncate text-xs text-muted-foreground">
+                {[secret.venue, kindLabel(secret.kind), secret.note]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
             </div>
             <Button
               variant="ghost"
@@ -114,29 +157,65 @@ function SecretsBody() {
         ))}
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      <SecretForm onSaved={onSaved} />
+      {kinds && <SecretForm kinds={kinds} onSaved={onSaved} />}
     </div>
   )
 }
 
-function SecretForm({ onSaved }: { onSaved: (secret: Secret) => void }) {
+function SecretForm({
+  kinds,
+  onSaved,
+}: {
+  kinds: SecretKind[]
+  onSaved: (secret: Secret) => void
+}) {
+  const [venue, setVenue] = React.useState("")
+  const [kindId, setKindId] = React.useState(kinds[0]?.id ?? "exchange")
   const [name, setName] = React.useState("")
-  const [value, setValue] = React.useState("")
+  // Until the person types a name, the name follows the venue.
+  const [nameTouched, setNameTouched] = React.useState(false)
+  const [values, setValues] = React.useState<Record<string, string>>({})
   const [note, setNote] = React.useState("")
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  const kind = kinds.find((k) => k.id === kindId) ?? kinds[0]
   const trimmed = name.trim()
   const nameOk = NAME_PATTERN.test(trimmed)
+  const filled = kind.fields.every(
+    (f) => !f.required || (values[f.name] ?? "").trim() !== ""
+  )
+
+  function changeVenue(next: string) {
+    setVenue(next)
+    const key = next.trim().toLowerCase()
+    if (VENUES[key]) setKindId(VENUES[key])
+    if (!nameTouched) {
+      const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+      setName(slug ? `${slug}-main` : "")
+    }
+  }
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
     setSaving(true)
     setError(null)
     try {
-      onSaved(await saveSecret(trimmed, value, note.trim()))
+      const own = Object.fromEntries(
+        kind.fields.map((f) => [f.name, values[f.name] ?? ""])
+      )
+      onSaved(
+        await saveSecret(trimmed, {
+          kind: kind.id,
+          venue: venue.trim().toLowerCase(),
+          note: note.trim(),
+          values: own,
+        })
+      )
+      setVenue("")
       setName("")
-      setValue("")
+      setNameTouched(false)
+      setValues({})
       setNote("")
     } catch (e) {
       setError((e as Error).message)
@@ -148,42 +227,104 @@ function SecretForm({ onSaved }: { onSaved: (secret: Secret) => void }) {
   return (
     <form onSubmit={save} className="flex flex-col gap-3 border-t pt-4">
       <div className="flex flex-col gap-2">
+        <Label htmlFor="secret-venue">Exchange or chain</Label>
+        <Input
+          id="secret-venue"
+          list="secret-venues"
+          placeholder="binance, okx, hyperliquid, ..."
+          autoComplete="off"
+          value={venue}
+          onChange={(e) => changeVenue(e.target.value)}
+        />
+        <datalist id="secret-venues">
+          {Object.keys(VENUES).map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label id="secret-kind-label">Kind</Label>
+        <RadioGroup
+          aria-labelledby="secret-kind-label"
+          value={kind.id}
+          onValueChange={setKindId}
+          className="flex flex-col gap-1.5"
+        >
+          {kinds.map((k) => (
+            <label
+              key={k.id}
+              htmlFor={`secret-kind-${k.id}`}
+              className={cn(
+                "flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-muted/50",
+                k.id === kind.id && "border-primary bg-muted/50"
+              )}
+            >
+              <RadioGroupItem id={`secret-kind-${k.id}`} value={k.id} />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-sm font-medium">{k.label}</span>
+                {KIND_NOTES[k.id] && (
+                  <span className="text-xs text-muted-foreground">
+                    {KIND_NOTES[k.id]}
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </RadioGroup>
+      </div>
+      {kind.fields.map((field) => (
+        <div key={field.name} className="flex flex-col gap-2">
+          <Label htmlFor={`secret-${field.name}`}>
+            {FIELD_LABELS[field.name] ?? field.name}
+            {!field.required && " (optional)"}
+          </Label>
+          <Input
+            id={`secret-${field.name}`}
+            type={field.secret ? "password" : "text"}
+            autoComplete={field.secret ? "new-password" : "off"}
+            spellCheck={false}
+            value={values[field.name] ?? ""}
+            onChange={(e) =>
+              setValues((v) => ({ ...v, [field.name]: e.target.value }))
+            }
+          />
+        </div>
+      ))}
+      <div className="flex flex-col gap-2">
         <Label htmlFor="secret-name">Name</Label>
         <Input
           id="secret-name"
           placeholder="binance-main"
           autoComplete="off"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value)
+            setNameTouched(true)
+          }}
           aria-invalid={trimmed !== "" && !nameOk}
         />
-        {trimmed !== "" && !nameOk && (
-          <p className="text-xs text-destructive">
-            Use lowercase letters, digits, and dashes.
-          </p>
-        )}
-      </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="secret-value">Value</Label>
-        <Input
-          id="secret-value"
-          type="password"
-          autoComplete="new-password"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-        />
+        <p
+          className={cn(
+            "text-xs",
+            trimmed !== "" && !nameOk
+              ? "text-destructive"
+              : "text-muted-foreground"
+          )}
+        >
+          Agents use this name. Lowercase letters, digits, and dashes.
+        </p>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="secret-note">Note (optional)</Label>
         <Input
           id="secret-note"
-          placeholder="Binance API key, trade only, no withdrawals"
+          placeholder="Trade only, no withdrawals"
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" disabled={saving || !nameOk || value === ""}>
+      <Button type="submit" disabled={saving || !nameOk || !filled}>
         {saving && <Spinner />}
         Save secret
       </Button>

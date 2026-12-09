@@ -33,7 +33,12 @@ from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_r
 from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS, Limits, build_mcp, mcp_url
-from open_crypto_agent.secrets_store import NoSecretError, SecretError, SecretStore
+from open_crypto_agent.secrets_store import (
+    KINDS,
+    NoSecretError,
+    SecretError,
+    SecretStore,
+)
 from open_crypto_agent.settings import config_dir
 
 if TYPE_CHECKING:
@@ -145,7 +150,7 @@ async def _back_up_often(app: FastAPI) -> None:
         await asyncio.sleep(BACKUP_INTERVAL)
         try:
             result = await asyncio.to_thread(
-                backup, app.state.workspace, app.state.secrets.values()
+                backup, app.state.workspace, app.state.secrets.hidden_values()
             )
         except BackupError as error:
             log.warning("backup failed: %s", error)
@@ -378,22 +383,54 @@ def _require_local(request: Request) -> None:
 
 class SecretOut(BaseModel):
     name: str
+    kind: str
+    venue: str
     note: str
+    fields: list[str]
     updated_at: int
 
 
 class SecretIn(BaseModel):
-    value: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    venue: str = Field(default="", max_length=100)
     note: str = Field(default="", max_length=500)
+    values: dict[str, str]
 
 
-class SecretValueOut(BaseModel):
+class SecretValuesOut(BaseModel):
     name: str
-    value: str
+    kind: str
+    venue: str
+    values: dict[str, str]
+
+
+class KindFieldOut(BaseModel):
+    name: str
+    required: bool
+    secret: bool
+
+
+class KindOut(BaseModel):
+    id: str
+    label: str
+    fields: list[KindFieldOut]
 
 
 def _secrets(request: Request) -> SecretStore:
     return request.app.state.secrets
+
+
+@app.get("/api/secret-kinds")
+def list_secret_kinds() -> list[KindOut]:
+    """List the kinds of secrets and their fields."""
+    return [
+        KindOut(
+            id=k.id,
+            label=k.label,
+            fields=[KindFieldOut(**asdict(f)) for f in k.fields],
+        )
+        for k in KINDS.values()
+    ]
 
 
 @app.get("/api/secrets")
@@ -404,8 +441,11 @@ def list_secrets(request: Request) -> list[SecretOut]:
 
 @app.put("/api/secrets/{name}")
 def save_secret(name: str, body: SecretIn, request: Request) -> SecretOut:
-    """Save a secret, or change it. The value is never sent back here."""
-    return SecretOut(**asdict(_secrets(request).set(name, body.value, body.note)))
+    """Save a secret, or replace it. The values are never sent back here."""
+    info = _secrets(request).set(
+        name, body.kind, body.values, venue=body.venue, note=body.note
+    )
+    return SecretOut(**asdict(info))
 
 
 @app.delete("/api/secrets/{name}", status_code=204)
@@ -414,14 +454,14 @@ def delete_secret(name: str, request: Request) -> None:
     _secrets(request).delete(name)
 
 
-@app.get("/api/secrets/{name}/value")
-def read_secret(name: str, request: Request) -> SecretValueOut:
-    """Return the value of a secret. Only from this machine.
+@app.get("/api/secrets/{name}/values")
+def read_secret(name: str, request: Request) -> SecretValuesOut:
+    """Return a secret with its values. Only from this machine.
 
     Agents and bots call this. The web client never does.
     """
     _require_local(request)
-    return SecretValueOut(name=name, value=_secrets(request).get(name))
+    return SecretValuesOut(**asdict(_secrets(request).get(name)))
 
 
 class ToolOut(BaseModel):
@@ -463,7 +503,7 @@ def environment(request: Request) -> EnvironmentOut:
 def back_up_now(request: Request) -> BackupOut:
     """Commit and push the workspace now."""
     state = request.app.state
-    result = backup(state.workspace, state.secrets.values())
+    result = backup(state.workspace, state.secrets.hidden_values())
     state.last_backup = result
     return BackupOut(**asdict(result))
 
@@ -517,6 +557,23 @@ def delete_bot(name: str, request: Request) -> None:
 def bot_logs(name: str, request: Request, lines: int = 200) -> list[str]:
     """Return the last lines of a bot log. Secret values are hidden."""
     return _bots(request).logs(name, max(1, min(lines, 5000)))
+
+
+@app.api_route(
+    "/api/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    include_in_schema=False,
+)
+async def unknown_api(path: str) -> None:
+    """Answer ``404`` for an unknown API route, whatever the method.
+
+    Without this, ``serve_client`` makes a ``PUT`` or ``POST`` to an unknown
+    route answer ``405 Method Not Allowed``, which hides the real problem:
+    most often an app that still runs old code. Keep this after all API
+    routes.
+    """
+    msg = f"no API route /api/{path}. If you just updated the app, restart it"
+    raise HTTPException(status_code=404, detail=msg)
 
 
 def serve_client(app: FastAPI, dist: Path) -> None:

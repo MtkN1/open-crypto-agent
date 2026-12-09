@@ -215,14 +215,24 @@ The app keeps its own files outside the workspace, in
 `~/.config/open-crypto-agent/` (or `$XDG_CONFIG_HOME/open-crypto-agent/`,
 or `$OPEN_CRYPTO_AGENT_CONFIG_DIR`):
 
-- `secrets.json`: the secrets, like exchange API keys and wallet keys. Only
-  its owner can read it (mode `0600`). This is not strong security. It fits
-  an app on your own machine or private network.
+- `secrets.json`: the secrets. Only its owner can read it (mode `0600`).
+  This is not strong security. It fits an app on your own machine or
+  private network.
 - `bots/bots.json` and `bots/logs/<name>.log`: the bots and their logs.
 
-Agents and bots read a secret value with
-`GET /api/secrets/{name}/value`. This route works only from this machine,
-even when the app listens on `0.0.0.0`. No other route returns a value.
+Each secret has a name, a venue (the exchange or chain, like `binance`),
+and a kind with its fields:
+
+| Kind | Fields | For |
+| --- | --- | --- |
+| `exchange` | `api_key`, `api_secret` | Binance, Bybit, Kraken, and most exchanges |
+| `exchange-passphrase` | `api_key`, `api_secret`, `passphrase` | OKX, Bitget, KuCoin |
+| `wallet` | `private_key`, and maybe `address` | DEXs and DeFi, like Hyperliquid |
+
+Agents and bots read the values with `GET /api/secrets/{name}/values`.
+This route works only from this machine, even when the app listens on
+`0.0.0.0`. No other route returns a value. A wallet `address` is public, so
+the app does not hide it in logs or Git.
 
 A **bot** is a program that keeps running, like a trading bot. The app runs
 each bot as the pitchfork daemon `bot-<name>`, through
@@ -272,10 +282,11 @@ does not work from other machines, even with `--host 0.0.0.0`.
 | `GET` | `/api/agents/{id}/messages` | The chat history, oldest first |
 | `POST` | `/api/agents/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
 | `GET` | `/api/agents/{id}/stream` | Live events (server-sent events) |
-| `GET` | `/api/secrets` | The secrets: `[{"name": "...", "note": "...", "updated_at": 1796746784}]`. No values |
-| `PUT` | `/api/secrets/{name}` | Save a secret: `{"value": "...", "note": "..."}`. The name is lowercase letters, digits, and dashes |
+| `GET` | `/api/secret-kinds` | The kinds of secrets and their fields |
+| `GET` | `/api/secrets` | The secrets: `[{"name": "binance-main", "kind": "exchange", "venue": "binance", "note": "...", "fields": ["api_key", "api_secret"], "updated_at": 1796746784}]`. No values |
+| `PUT` | `/api/secrets/{name}` | Save a secret: `{"kind": "exchange", "venue": "binance", "note": "...", "values": {"api_key": "...", "api_secret": "..."}}`. The name is lowercase letters, digits, and dashes |
 | `DELETE` | `/api/secrets/{name}` | Delete a secret. Returns `204` |
-| `GET` | `/api/secrets/{name}/value` | `{"name": "...", "value": "..."}`. Only from this machine, else `403` |
+| `GET` | `/api/secrets/{name}/values` | `{"name": "...", "kind": "...", "venue": "...", "values": {...}}`. Only from this machine, else `403` |
 | `GET` | `/api/environment` | The workspace, the tools on this machine (`git`, `gh`, `docker`, `aws`, `gcloud`), the Git remote, and the last backup |
 | `POST` | `/api/backup` | Commit and push the workspace now |
 | `GET` | `/api/bots` | The bots and their status |
@@ -284,7 +295,9 @@ does not work from other machines, even with `--host 0.0.0.0`.
 | `DELETE` | `/api/bots/{name}` | Stop a bot and remove it from the list. Returns `204` |
 | `GET` | `/api/bots/{name}/logs` | The last lines of the bot log. `?lines=200` |
 
-An unknown `id` returns `404`. An unknown role returns `400`.
+An unknown `id` returns `404`. An unknown role returns `400`. An unknown
+`/api/...` route returns `404` for every method. If you get this for a
+route this README lists, the app still runs old code: restart it.
 
 The harness list is the harnesses of the Omnigent server's built-in
 agents, the same list the Omnigent web UI shows. `status` is `ready`,

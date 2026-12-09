@@ -35,40 +35,84 @@ def workspace(tmp_path: Path) -> Path:
     return folder
 
 
+BINANCE = {
+    "kind": "exchange",
+    "venue": "binance",
+    "note": "Binance",
+    "values": {"api_key": "k3y", "api_secret": "s3cret"},
+}
+
+
 @pytest.mark.usefixtures("workspace")
 def test_secrets() -> None:
     client = TestClient(app, client=LOCAL)
-    response = client.put(
-        "/api/secrets/binance-main", json={"value": "k3y", "note": "Binance"}
-    )
+    response = client.put("/api/secrets/binance-main", json=BINANCE)
     assert response.status_code == HTTPStatus.OK
-    assert "value" not in response.json()
-    listed = client.get("/api/secrets").json()
-    assert [(s["name"], s["note"]) for s in listed] == [("binance-main", "Binance")]
-    assert "k3y" not in client.get("/api/secrets").text
-    value = client.get("/api/secrets/binance-main/value").json()
-    assert value == {"name": "binance-main", "value": "k3y"}
+    assert response.json()["fields"] == ["api_key", "api_secret"]
+    assert "s3cret" not in response.text
+    listed = client.get("/api/secrets")
+    assert [(s["name"], s["kind"], s["venue"]) for s in listed.json()] == [
+        ("binance-main", "exchange", "binance")
+    ]
+    assert "s3cret" not in listed.text
+    values = client.get("/api/secrets/binance-main/values").json()
+    assert values == {
+        "name": "binance-main",
+        "kind": "exchange",
+        "venue": "binance",
+        "values": {"api_key": "k3y", "api_secret": "s3cret"},
+    }
     assert client.delete("/api/secrets/binance-main").status_code == (
         HTTPStatus.NO_CONTENT
     )
-    missing = client.get("/api/secrets/binance-main/value")
+    missing = client.get("/api/secrets/binance-main/values")
     assert missing.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.usefixtures("workspace")
+def test_secret_kinds() -> None:
+    kinds = TestClient(app, client=LOCAL).get("/api/secret-kinds").json()
+    assert [k["id"] for k in kinds] == ["exchange", "exchange-passphrase", "wallet"]
+    wallet = kinds[2]["fields"]
+    assert wallet[1] == {"name": "address", "required": False, "secret": False}
+
+
+@pytest.mark.usefixtures("workspace")
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**BINANCE, "kind": "exchange-passphrase"},
+        {**BINANCE, "kind": "nope"},
+    ],
+)
+def test_bad_secret(body: dict[str, object]) -> None:
+    client = TestClient(app, client=LOCAL)
+    response = client.put("/api/secrets/binance-main", json=body)
+    assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
 @pytest.mark.usefixtures("workspace")
 def test_bad_secret_name() -> None:
     client = TestClient(app, client=LOCAL)
-    response = client.put("/api/secrets/Bad_Name", json={"value": "v"})
+    response = client.put("/api/secrets/Bad_Name", json=BINANCE)
     assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
 @pytest.mark.usefixtures("workspace")
 def test_secret_values_only_from_this_machine() -> None:
-    TestClient(app, client=LOCAL).put("/api/secrets/a", json={"value": "v"})
+    TestClient(app, client=LOCAL).put("/api/secrets/a", json=BINANCE)
     remote = TestClient(app, client=REMOTE)
     assert remote.get("/api/secrets").status_code == HTTPStatus.OK
-    response = remote.get("/api/secrets/a/value")
+    response = remote.get("/api/secrets/a/values")
     assert response.status_code == HTTPStatus.FORBIDDEN
+
+
+@pytest.mark.usefixtures("workspace")
+@pytest.mark.parametrize("method", ["GET", "PUT", "POST", "DELETE"])
+def test_unknown_api_route_is_not_found(method: str) -> None:
+    response = TestClient(app, client=LOCAL).request(method, "/api/nope/x")
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert "restart" in response.json()["detail"]
 
 
 def test_environment(workspace: Path) -> None:
