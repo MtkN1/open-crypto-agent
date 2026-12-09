@@ -10,9 +10,11 @@ separate pitchfork daemon with the folder on its command line.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -28,7 +30,8 @@ WEB_DAEMON = "web"
 APP_DAEMON = "app"
 APP_PORT = 8000
 DEFAULT_HOST = "127.0.0.1"
-WEB_URL = "http://localhost:5173"
+VITE_URL = re.compile(r"Local:\s+(https?://\S+)")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class LaunchError(Exception):
@@ -143,6 +146,39 @@ def check_running(pitchfork_bin: str, daemons: list[str]) -> None:
             raise LaunchError(msg)
 
 
+def find_vite_url(logs: str) -> str | None:
+    """Return the ``Local:`` URL that Vite printed in ``logs``.
+
+    Only look after the last ``ready in`` line, so an old run's URL is never
+    used.
+    """
+    text = ANSI.sub("", logs)
+    text = text[text.rfind("ready in") :] if "ready in" in text else text
+    urls = VITE_URL.findall(text)
+    return urls[-1].rstrip("/") if urls else None
+
+
+def web_url(pitchfork_bin: str, tries: int = 10) -> str | None:
+    """Read the URL of the Vite dev server from its pitchfork logs.
+
+    Vite moves to the next free port (like 5174) when 5173 is in use, so the
+    URL is not always the same.
+    """
+    for _ in range(tries):
+        result = subprocess.run(  # noqa: S603
+            [pitchfork_bin, "logs", "-n", "20", WEB_DAEMON],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        url = find_vite_url(result.stdout)
+        if url:
+            return url
+        time.sleep(0.5)
+    return None
+
+
 cli = typer.Typer(
     help="Start and stop Open Crypto Agent.",
     add_completion=False,
@@ -165,13 +201,15 @@ def _start(workspace: str, *, host: str, dev: bool) -> None:
         pitchfork_bin = pitchfork()
         run(start_commands(pitchfork_bin, folder, host=host, dev=dev))
         check_running(pitchfork_bin, started_daemons(dev=dev))
+        url = web_url(pitchfork_bin) if dev else None
     except (WorkspaceError, LaunchError) as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
     typer.echo("")
     typer.echo(f"Workspace:  {folder}")
     if dev:
-        typer.echo(f"Web client: {WEB_URL} (Vite dev server)")
+        shown = url or "unknown, run `pitchfork logs web`"
+        typer.echo(f"Web client: {shown} (Vite dev server)")
         typer.echo(f"API:        http://127.0.0.1:{APP_PORT}")
     else:
         shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104

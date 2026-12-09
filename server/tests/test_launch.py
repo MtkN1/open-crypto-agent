@@ -132,3 +132,27 @@ def test_check_running_fails_on_errored_daemon(
 def test_check_running_passes_when_all_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(launch, "daemon_status", lambda _bin, _d: "running")
     launch.check_running("pitchfork", ["app", "web"])
+
+
+def test_find_vite_url_reads_the_last_url() -> None:
+    logs = (
+        "12-09 05:00:00   VITE v8 ready in 300 ms\n"
+        "12-09 05:00:00   \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   "
+        "\x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n"
+        "12-09 05:01:00   VITE v8 ready in 300 ms\n"
+        "12-09 05:01:00   ➜  Local:   http://localhost:5174/\n"
+    )
+    assert launch.find_vite_url(logs) == "http://localhost:5174"
+
+
+def test_find_vite_url_ignores_old_runs() -> None:
+    logs = (
+        "VITE v8 ready in 300 ms\n"
+        "➜  Local:   http://localhost:5173/\n"
+        "VITE v8 ready in 300 ms\n"
+    )
+    assert launch.find_vite_url(logs) is None
+
+
+def test_find_vite_url_without_url() -> None:
+    assert launch.find_vite_url("VITE v8 ready in 300 ms") is None
