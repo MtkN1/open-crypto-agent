@@ -21,30 +21,26 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  deleteCoordinator,
-  updateCoordinator,
-  type Coordinator,
-} from "@/lib/api"
+import { deleteAgent, updateAgent, type Agent } from "@/lib/api"
 
-/** Rename `coordinator`. Closed when `coordinator` is `null`. */
-export function RenameCoordinatorDialog({
-  coordinator,
+/** Rename `agent`. Closed when `agent` is `null`. */
+export function RenameAgentDialog({
+  agent,
   onClose,
   onRenamed,
 }: {
-  coordinator: Coordinator | null
+  agent: Agent | null
   onClose: () => void
-  onRenamed: (coordinator: Coordinator) => void
+  onRenamed: (agent: Agent) => void
 }) {
   return (
-    <Dialog open={coordinator !== null} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={agent !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
-        {coordinator && (
-          // A new form for each coordinator, so it starts with its name.
+        {agent && (
+          // A new form for each agent, so it starts with its name.
           <RenameForm
-            key={coordinator.id}
-            coordinator={coordinator}
+            key={agent.id}
+            agent={agent}
             onRenamed={(renamed) => {
               onRenamed(renamed)
               onClose()
@@ -57,13 +53,13 @@ export function RenameCoordinatorDialog({
 }
 
 function RenameForm({
-  coordinator,
+  agent,
   onRenamed,
 }: {
-  coordinator: Coordinator
-  onRenamed: (coordinator: Coordinator) => void
+  agent: Agent
+  onRenamed: (agent: Agent) => void
 }) {
-  const [name, setName] = React.useState(coordinator.name)
+  const [name, setName] = React.useState(agent.name)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -72,7 +68,7 @@ function RenameForm({
     setSaving(true)
     setError(null)
     try {
-      onRenamed(await updateCoordinator(coordinator.id, { name: name.trim() }))
+      onRenamed(await updateAgent(agent.id, { name: name.trim() }))
     } catch (e) {
       setError((e as Error).message)
       setSaving(false)
@@ -82,7 +78,7 @@ function RenameForm({
   return (
     <form onSubmit={save} className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>Rename coordinator</DialogTitle>
+        <DialogTitle>Rename agent</DialogTitle>
       </DialogHeader>
       <div className="flex flex-col gap-2">
         <Label htmlFor="rename">Name</Label>
@@ -105,15 +101,15 @@ function RenameForm({
   )
 }
 
-/** Ask, then delete `coordinator`. Closed when `coordinator` is `null`. */
-export function DeleteCoordinatorDialog({
-  coordinator,
+/** Ask, then delete `agent`. Closed when `agent` is `null`. */
+export function DeleteAgentDialog({
+  agent,
   onClose,
   onDeleted,
 }: {
-  coordinator: Coordinator | null
+  agent: Agent | null
   onClose: () => void
-  onDeleted: (coordinator: Coordinator) => void
+  onDeleted: (agent: Agent) => void
 }) {
   const [deleting, setDeleting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -121,12 +117,12 @@ export function DeleteCoordinatorDialog({
   async function remove(event: React.MouseEvent) {
     // Keep the dialog open until the delete is done.
     event.preventDefault()
-    if (!coordinator) return
+    if (!agent) return
     setDeleting(true)
     setError(null)
     try {
-      await deleteCoordinator(coordinator.id)
-      onDeleted(coordinator)
+      await deleteAgent(agent.id)
+      onDeleted(agent)
       onClose()
     } catch (e) {
       setError((e as Error).message)
@@ -137,7 +133,7 @@ export function DeleteCoordinatorDialog({
 
   return (
     <AlertDialog
-      open={coordinator !== null}
+      open={agent !== null}
       onOpenChange={(open) => {
         if (open) return
         setError(null)
@@ -146,10 +142,10 @@ export function DeleteCoordinatorDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete “{coordinator?.name}”?</AlertDialogTitle>
+          <AlertDialogTitle>Delete “{agent?.name}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            This deletes the coordinator and its whole chat for good. You cannot
-            undo it.
+            This deletes the agent and its whole chat for good. You cannot undo
+            it.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <p className="text-sm text-destructive">{error}</p>}

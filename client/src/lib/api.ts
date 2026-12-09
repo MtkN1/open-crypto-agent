@@ -18,10 +18,11 @@ export type Model = {
   efforts: string[]
 }
 
-export type Coordinator = {
+export type Role = "coordinator" | "research" | "worker"
+
+export type Agent = {
   id: string
-  /** `coordinator`, `research`, or `worker`. */
-  role: string
+  role: Role
   name: string
   harness: string | null
   /** `null` for the harness default. Always `null` in the list. */
@@ -75,28 +76,29 @@ export function listModels(harness: string): Promise<Model[]> {
   return request(`/api/harnesses/${encodeURIComponent(harness)}/models`)
 }
 
-function coordinatorPath(id: string, rest = ""): string {
+function agentPath(id: string, rest = ""): string {
   return `/api/agents/${encodeURIComponent(id)}${rest}`
 }
 
-/** All coordinators, newest first. */
-export function listCoordinators(): Promise<Coordinator[]> {
-  return request("/api/agents?role=coordinator")
+/** All agents of every role, newest first. */
+export function listAgents(): Promise<Agent[]> {
+  return request("/api/agents")
 }
 
-export function getCoordinator(id: string): Promise<Coordinator> {
-  return request(coordinatorPath(id))
+export function getAgent(id: string): Promise<Agent> {
+  return request(agentPath(id))
 }
 
-export function createCoordinator(input: {
+export function createAgent(input: {
+  role: Role
   harness: string
   model: string | null
   effort: string | null
   name: string
-}): Promise<Coordinator> {
+}): Promise<Agent> {
   return request("/api/agents", {
     method: "POST",
-    body: JSON.stringify({ ...input, role: "coordinator" }),
+    body: JSON.stringify(input),
   })
 }
 
@@ -104,33 +106,30 @@ export function createCoordinator(input: {
  * Send only what changes. `model: null` and `effort: null` go back to the
  * harness default.
  */
-export function updateCoordinator(
+export function updateAgent(
   id: string,
   changes: { name?: string; model?: string | null; effort?: string | null }
-): Promise<Coordinator> {
-  return request(coordinatorPath(id), {
+): Promise<Agent> {
+  return request(agentPath(id), {
     method: "PATCH",
     body: JSON.stringify(changes),
   })
 }
 
-/** Delete a coordinator and its chat for good. */
-export function deleteCoordinator(id: string): Promise<void> {
-  return request(coordinatorPath(id), { method: "DELETE" })
+/** Delete an agent and its chat for good. */
+export function deleteAgent(id: string): Promise<void> {
+  return request(agentPath(id), { method: "DELETE" })
 }
 
 export function listMessages(id: string): Promise<ChatMessage[]> {
-  return request(coordinatorPath(id, "/messages"))
+  return request(agentPath(id, "/messages"))
 }
 
 export async function sendMessage(id: string, text: string): Promise<string> {
-  const result = await request<{ id: string }>(
-    coordinatorPath(id, "/messages"),
-    {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    }
-  )
+  const result = await request<{ id: string }>(agentPath(id, "/messages"), {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  })
   return result.id
 }
 
@@ -145,7 +144,7 @@ export type StreamHandlers = {
 export function followStream(id: string, handlers: StreamHandlers): () => void {
   // EventSource reconnects by itself. The stream does not replay old
   // events, so the caller reloads the history on every open.
-  const source = new EventSource(coordinatorPath(id, "/stream"))
+  const source = new EventSource(agentPath(id, "/stream"))
   source.onopen = () => handlers.onOpen()
   source.addEventListener("text_delta", (event) => {
     handlers.onTextDelta((JSON.parse(event.data) as { delta: string }).delta)

@@ -23,12 +23,13 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import {
-  createCoordinator,
+  createAgent,
   listHarnesses,
   listModels,
-  type Coordinator,
+  type Agent,
   type Harness,
   type Model,
+  type Role,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import {
@@ -38,20 +39,23 @@ import {
   sortHarnesses,
   STATUS_TEXT,
 } from "@/lib/harnesses"
+import { ROLE_INFO, ROLES } from "@/lib/roles"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_MODEL = "__default__"
 
 /**
- * A name like "Claude Code coordinator", with a number when the name is
- * taken, like "Claude Code coordinator 2".
+ * A name like "Claude Code worker", with a number when the name is taken,
+ * like "Claude Code worker 2".
  */
 export function defaultName(
   harness: Harness | undefined,
+  role: Role,
   takenNames: string[]
 ): string {
   if (!harness) return ""
-  const base = `${harnessInfo(harness.id, harness.label).label} coordinator`
+  const harnessLabel = harnessInfo(harness.id, harness.label).label
+  const base = `${harnessLabel} ${ROLE_INFO[role].label.toLowerCase()}`
   const taken = new Set(takenNames)
   if (!taken.has(base)) return base
   let n = 2
@@ -59,25 +63,29 @@ export function defaultName(
   return `${base} ${n}`
 }
 
-export function CreateCoordinatorDialog({
+export function CreateAgentDialog({
   open,
+  initialRole,
   onOpenChange,
   onCreated,
   takenNames,
 }: {
   open: boolean
+  /** The role picked when the dialog opens. */
+  initialRole: Role
   onOpenChange: (open: boolean) => void
-  onCreated: (coordinator: Coordinator) => void
-  /** Names of the coordinators that exist, to pick a free default name. */
+  onCreated: (agent: Agent) => void
+  /** Names of the agents that exist, to pick a free default name. */
   takenNames: string[]
 }) {
+  const [role, setRole] = React.useState<Role>(initialRole)
   const [harnesses, setHarnesses] = React.useState<Harness[] | null>(null)
   const [harness, setHarness] = React.useState<string>("")
   const [models, setModels] = React.useState<Model[]>([])
   const [model, setModel] = React.useState<string>(DEFAULT_MODEL)
   const [effort, setEffort] = React.useState<string>(DEFAULT_EFFORT)
   // `null` until the person types a name. Until then, the name follows
-  // the harness.
+  // the role and the harness.
   const [typedName, setTypedName] = React.useState<string | null>(null)
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -92,6 +100,7 @@ export function CreateCoordinatorDialog({
         if (!active) return
         setError(null)
         setTypedName(null)
+        setRole(initialRole)
         const sorted = sortHarnesses(list)
         setHarnesses(sorted)
         // Show the harnesses that are not ready only when none is ready.
@@ -104,7 +113,7 @@ export function CreateCoordinatorDialog({
     return () => {
       active = false
     }
-  }, [open])
+  }, [open, initialRole])
 
   React.useEffect(() => {
     if (!harness) return
@@ -123,7 +132,7 @@ export function CreateCoordinatorDialog({
   }, [harness])
 
   const selected = harnesses?.find((h) => h.id === harness)
-  const name = typedName ?? defaultName(selected, takenNames)
+  const name = typedName ?? defaultName(selected, role, takenNames)
   const efforts = effortOptions(
     selected,
     models,
@@ -147,7 +156,8 @@ export function CreateCoordinatorDialog({
     setError(null)
     try {
       onCreated(
-        await createCoordinator({
+        await createAgent({
+          role,
           harness,
           model: model === DEFAULT_MODEL ? null : model,
           effort: effort === DEFAULT_EFFORT ? null : effort,
@@ -167,13 +177,31 @@ export function CreateCoordinatorDialog({
       <DialogContent>
         <form onSubmit={create} className="flex min-w-0 flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>New coordinator</DialogTitle>
+            <DialogTitle>New agent</DialogTitle>
             <DialogDescription>
-              Pick the harness the coordinator runs on. You can change the
-              model, the reasoning effort, and the name later, but not the
-              harness.
+              Pick what the agent does and the harness it runs on. You can
+              change the model, the reasoning effort, and the name later, but
+              not the role or the harness.
             </DialogDescription>
           </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="role">Role</Label>
+            <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+              <SelectTrigger id="role" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {ROLE_INFO[r].label}
+                    <span className="text-muted-foreground">
+                      {ROLE_INFO[r].note}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <HarnessPicker
             harnesses={harnesses}
             value={harness}
