@@ -55,6 +55,7 @@ client/src/
   lib/status.ts                          Agent status words (working, waiting, failed)
   components/app-sidebar.tsx             The left pane: agents by role, rename, delete
   components/chat-screen.tsx             Chat with an agent. Turned off until one exists
+  components/chat-activity.tsx           Thinking and tool calls in the chat
   components/create-agent-dialog.tsx     Pick a role, harness, model, and name, create an agent
   components/agent-dialogs.tsx           Rename and delete dialogs
   components/agent-status-icon.tsx       Spinner while an agent works (like the Omnigent web UI)

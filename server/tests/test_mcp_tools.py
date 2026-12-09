@@ -190,12 +190,16 @@ def test_send_and_read() -> None:
     fake = Agents(info("w1", role="worker"))
     with client_with(fake) as client:
         sent = result_data(call(client, "send_to_agent", agent_id="w1", text="go"))
-        read = result_data(call(client, "read_agent", agent_id="w1", last=1))
+        read = result_data(call(client, "read_agent", agent_id="w1", last=2))
         missing = call(client, "read_agent", agent_id="nope")
     assert sent == "sent"
     assert fake.sent == [("w1", "go")]
     assert read["status"] == "idle"
-    assert read["messages"] == [{"role": "assistant", "text": "Hello"}]
+    # The tool call between the two messages is left out.
+    assert read["messages"] == [
+        {"role": "user", "text": "hi"},
+        {"role": "assistant", "text": "Hello"},
+    ]
     assert missing["isError"] is True
 
 
