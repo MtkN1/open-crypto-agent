@@ -4,12 +4,14 @@ import { cn } from "@/lib/utils"
 /** The harness logo, or its first letter when there is no logo. */
 export function HarnessIcon({
   id,
+  label,
   className,
 }: {
   id: string
+  label?: string | null
   className?: string
 }) {
-  const info = harnessInfo(id)
+  const info = harnessInfo(id, label)
   if (!info.icon) {
     return (
       <span

@@ -4,6 +4,8 @@
 export type Harness = {
   id: string
   status: "ready" | "needs-auth" | "binary-missing" | "unavailable" | string
+  /** The name Omnigent gives the harness, if it gives one. */
+  label?: string | null
 }
 
 export type Model = {

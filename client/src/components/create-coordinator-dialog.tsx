@@ -235,7 +235,7 @@ function HarnessOption({
   harness: Harness
   checked: boolean
 }) {
-  const info = harnessInfo(harness.id)
+  const info = harnessInfo(harness.id, harness.label)
   const disabled = !isSelectable(harness)
   const id = `harness-${harness.id}`
   return (
@@ -251,7 +251,7 @@ function HarnessOption({
       )}
     >
       <RadioGroupItem id={id} value={harness.id} disabled={disabled} />
-      <HarnessIcon id={harness.id} />
+      <HarnessIcon id={harness.id} label={harness.label} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-medium">{info.label}</span>
         {!disabled && (

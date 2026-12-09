@@ -25,11 +25,13 @@ class Harness:
     """A harness you can run the coordinator on.
 
     ``status`` is ``ready``, ``needs-auth``, ``binary-missing``, or
-    ``unavailable``, as the Omnigent host reports it.
+    ``unavailable``, as the Omnigent host reports it. ``label`` is the
+    name Omnigent gives the harness, if it gives one.
     """
 
     id: str
     status: str
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -271,10 +273,27 @@ class Coordinator:
             {a["harness"] for a in agents if a.get("builtin") and a.get("harness")}
         )
         readiness = (await self._host()).get("configured_harnesses") or {}
+        labels = await self._harness_labels()
         return [
-            Harness(id=name, status=harness_status(readiness.get(name)))
+            Harness(
+                id=name,
+                status=harness_status(readiness.get(name)),
+                label=labels.get(name),
+            )
             for name in names
         ]
+
+    async def _harness_labels(self) -> dict[str, str]:
+        """Return the display names Omnigent has for some harnesses."""
+        response = await self._http.get("/v1/harnesses")
+        if response.status_code >= httpx2.codes.BAD_REQUEST:
+            # Names are nice to have. The list works without them.
+            return {}
+        return {
+            str(row["id"]): str(row["label"])
+            for row in response.json().get("data") or []
+            if isinstance(row, dict) and row.get("id") and row.get("label")
+        }
 
     async def models(self, harness: str) -> list[Model]:
         """List the models the host offers for ``harness``."""

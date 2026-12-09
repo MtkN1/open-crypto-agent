@@ -90,7 +90,7 @@ def client_with(coordinator: FakeCoordinator) -> TestClient:
 def test_list_harnesses_and_models() -> None:
     with client_with(FakeCoordinator()) as client:
         assert client.get("/api/harnesses").json() == [
-            {"id": "claude-native", "status": "ready"}
+            {"id": "claude-native", "status": "ready", "label": None}
         ]
         models = client.get("/api/harnesses/claude-native/models").json()
         bad = client.get("/api/harnesses/bad/models")

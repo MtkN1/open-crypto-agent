@@ -89,6 +89,7 @@ async def coordinator_error(_request: Request, error: CoordinatorError) -> JSONR
 class HarnessOut(BaseModel):
     id: str
     status: str
+    label: str | None = None
 
 
 class ModelOut(BaseModel):

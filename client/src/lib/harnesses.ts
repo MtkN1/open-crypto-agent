@@ -63,8 +63,14 @@ const INFO: Record<string, HarnessInfo> = {
   jcode: { label: "Jcode", rank: 95 },
 }
 
-export function harnessInfo(id: string): HarnessInfo {
-  return INFO[id] ?? { label: id, rank: 1000 }
+/**
+ * Name, logo, and order for a harness. A harness this file does not know
+ * (for example, a new one in a newer Omnigent) still works: it gets the
+ * name Omnigent gives it, or its id, and a letter instead of a logo, and
+ * comes after the known ones.
+ */
+export function harnessInfo(id: string, label?: string | null): HarnessInfo {
+  return INFO[id] ?? { label: label || id, rank: 1000 }
 }
 
 /** What each host status means, in words for people. */
@@ -95,7 +101,7 @@ export function sortHarnesses(list: Harness[]): Harness[] {
   return [...list].sort(
     (a, b) =>
       (STATUS_RANK[a.status] ?? 2) - (STATUS_RANK[b.status] ?? 2) ||
-      harnessInfo(a.id).rank - harnessInfo(b.id).rank ||
+      harnessInfo(a.id, a.label).rank - harnessInfo(b.id, b.label).rank ||
       a.id.localeCompare(b.id)
   )
 }
