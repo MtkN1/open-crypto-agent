@@ -1,6 +1,81 @@
 # open-crypto-agent
 A meta-harness for crypto agents.
 
+## Get started
+
+### What you need
+
+- [Git](https://git-scm.com/downloads)
+- [mise](https://mise.jdx.dev/getting-started.html). It installs the other
+  tools (uv, Node.js, pnpm, and [pitchfork](https://pitchfork.jdx.dev/)).
+- A GitHub account, for the workspace backup. The
+  [GitHub CLI](https://cli.github.com/) (`gh`) makes the steps below easier.
+- On Linux only: [bubblewrap](https://github.com/containers/bubblewrap)
+  (`bwrap`). The Claude Code harness (`claude-native`) needs it for the
+  Omnigent sandbox. Without it, the harness fails before Claude starts.
+  Install it with your package manager, for example
+  `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
+
+### 1. Clone this repository
+
+```sh
+git clone https://github.com/MtkN1/open-crypto-agent
+cd open-crypto-agent
+mise trust
+mise install
+```
+
+### 2. Make a GitHub repository for your workspace
+
+The **workspace** is the folder where your agents work. They keep their
+notes, ideas, and strategies there. The app backs up the workspace to a
+GitHub repository.
+
+If you start fresh, make a new **private** repository, for example
+`crypto-agent`. Leave it empty: no README, no license. You can do this on
+https://github.com/new, or with:
+
+```sh
+gh repo create crypto-agent --private
+```
+
+If you already have a workspace repository, skip this step.
+
+### 3. Clone your workspace repository
+
+Clone it to its own folder, outside `open-crypto-agent`:
+
+```sh
+git clone https://github.com/<your-name>/crypto-agent ~/crypto-agent
+```
+
+Git may say "You appear to have cloned an empty repository". That is fine.
+
+Git must be able to push to this repository without asking for a password,
+because the app pushes in the background. If you use `gh`, run
+`gh auth setup-git` once. An SSH key works too.
+
+### 4. Start the app with your workspace
+
+From the `open-crypto-agent` folder:
+
+```sh
+mise run start ~/crypto-agent
+```
+
+Then open http://localhost:8000 and create a coordinator. It asks you a few
+questions to get you started (see "Onboarding").
+
+Every 30 minutes, the app commits all changes in the workspace and pushes
+them to your workspace repository. It never pushes saved secret values
+(see "Secrets, bots, and backups").
+
+To stop everything, run `mise run stop`.
+
+Without GitHub, you can also use an empty local folder
+(`mkdir ~/crypto-agent`). The app makes it a Git repository, but it does
+not push anywhere.
+
 ## Layout
 
 ```
@@ -46,8 +121,9 @@ are pinned to the same version, because Omnigent is still alpha.
 ### The workspace
 
 The **workspace** is the folder where all agents do their work. Keep it
-apart from this repository, for example `~/crypto-agent`. You give the
-workspace each time you start the app. The app never creates it: if the
+apart from this repository, for example `~/crypto-agent`. It is best to
+make it a clone of your own GitHub repository (see "Get started"). You
+give the workspace each time you start the app. The app never creates it: if the
 folder does not exist, the app stops with an error.
 
 The agents keep ideas, findings, and strategies in the workspace as plain
@@ -56,25 +132,12 @@ goes in `knowledge/`, `knowledge/ideas/`, `strategies/`, and `agents/` (your own
 how agents work together through these files. You can read and change the
 files by hand too.
 
-### What you need
-
-- [Git](https://git-scm.com/downloads)
-- [mise](https://mise.jdx.dev/getting-started.html). It installs the other
-  tools (uv, Node.js, pnpm, and [pitchfork](https://pitchfork.jdx.dev/)).
-- On Linux only: [bubblewrap](https://github.com/containers/bubblewrap)
-  (`bwrap`). The Claude Code harness (`claude-native`) needs it for the
-  Omnigent sandbox. Without it, the harness fails before Claude starts.
-  Install it with your package manager, for example
-  `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`.
-
 ### Start and stop with mise
 
+See "Get started" for the first setup. Then, from the `open-crypto-agent`
+folder:
+
 ```sh
-git clone https://github.com/MtkN1/open-crypto-agent
-cd open-crypto-agent
-mise trust
-mise install
-mkdir ~/crypto-agent            # once; skip if the folder already exists
 mise run start ~/crypto-agent   # start everything
 ```
 
