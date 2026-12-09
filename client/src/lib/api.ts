@@ -20,6 +20,8 @@ export type Model = {
 
 export type Coordinator = {
   id: string
+  /** `coordinator`, `research`, or `worker`. */
+  role: string
   name: string
   harness: string | null
   /** `null` for the harness default. Always `null` in the list. */
@@ -74,12 +76,12 @@ export function listModels(harness: string): Promise<Model[]> {
 }
 
 function coordinatorPath(id: string, rest = ""): string {
-  return `/api/coordinators/${encodeURIComponent(id)}${rest}`
+  return `/api/agents/${encodeURIComponent(id)}${rest}`
 }
 
 /** All coordinators, newest first. */
 export function listCoordinators(): Promise<Coordinator[]> {
-  return request("/api/coordinators")
+  return request("/api/agents?role=coordinator")
 }
 
 export function getCoordinator(id: string): Promise<Coordinator> {
@@ -92,9 +94,9 @@ export function createCoordinator(input: {
   effort: string | null
   name: string
 }): Promise<Coordinator> {
-  return request("/api/coordinators", {
+  return request("/api/agents", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, role: "coordinator" }),
   })
 }
 

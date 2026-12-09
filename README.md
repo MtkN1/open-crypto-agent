@@ -8,7 +8,8 @@ pyproject.toml    The only Python project (uv, package `open_crypto_agent`)
 uv.lock
 package.json      The only Node.js project (pnpm, code in `client/`)
 pnpm-lock.yaml
-agents/coordinator/  The coordinator agent definition (Omnigent agent bundle)
+agents/           The built-in agents: coordinator/, research/, worker/
+                  (Omnigent agent bundles). See "Agents and roles"
 client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
   src/open_crypto_agent/
@@ -154,25 +155,39 @@ other machines (read the warning above first).
 
 The app does not create anything when it starts. The web client:
 
-1. lists the coordinators (`GET /api/coordinators`). With none, the chat
+1. lists the coordinators (`GET /api/agents?role=coordinator`). With none, the chat
    screen still shows, but the input is turned off and a "New coordinator"
    button is shown.
 2. on "New coordinator", shows the harnesses (`GET /api/harnesses`) and
    their models (`GET /api/harnesses/{harness}/models`), and lets the
    person pick a harness, a model, a reasoning effort, and a name.
-3. creates the coordinator with `POST /api/coordinators`.
+3. creates the coordinator with `POST /api/agents`.
 4. then chats with it. The URL has the coordinator id (`/c/<id>`).
 
-When you create a coordinator, the app installs `agents/coordinator/` on
-the Omnigent server as `coordinator-<harness>` (for example
-`coordinator-claude-native`), with the harness added to `config.yaml`.
-Each harness needs its own agent, because a session follows the latest
-version of its agent. Then the app creates a session labeled
-`oca.role=coordinator` and `oca.harness=<harness>` on an online host. You
-can rename it and change the model and the reasoning effort later. You cannot change the harness
-of a session. Deleting a coordinator deletes its Omnigent session for good.
+### Agents and roles
 
-Each coordinator session gets the workspace as its working directory. The
+Every agent has a **role**. The built-in roles are:
+
+| Role | Folder | What it does |
+| --- | --- | --- |
+| `coordinator` | `agents/coordinator/` | Talks with the person and writes their policy |
+| `research` | `agents/research/` | Finds trading ideas and writes them to `knowledge/` |
+| `worker` | `agents/worker/` | Owns one idea and builds, tests, and runs its strategy |
+
+`agents/WORKSPACE.md` holds the workspace rules that all roles share.
+
+When you create an agent, the app installs `agents/<role>/` on the
+Omnigent server as `<role>-<harness>` (for example
+`worker-claude-native`), with the harness added to `config.yaml` and
+`agents/WORKSPACE.md` added to the end of `AGENTS.md`. Each role needs its
+own agent on each harness, because a session follows the latest version of
+its agent. Then the app creates a session labeled `oca.role=<role>` and
+`oca.harness=<harness>` on an online host. You can rename it and change
+the model and the reasoning effort later. You cannot change the role or
+the harness of a session. Deleting an agent deletes its Omnigent session
+for good.
+
+Each agent session gets the workspace as its working directory. The
 session keeps the folder it got when you created it.
 
 ### API
@@ -181,16 +196,16 @@ session keeps the folder it got when you created it.
 | --- | --- | --- |
 | `GET` | `/api/harnesses` | Harnesses you can pick, with their status on the host |
 | `GET` | `/api/harnesses/{harness}/models` | Models for a harness. Empty if the harness cannot list them |
-| `GET` | `/api/coordinators` | All coordinators, newest first. `model` is always `null` here |
-| `POST` | `/api/coordinators` | Create one: `{"harness": "...", "name": "...", "model": "...", "effort": "..."}`. `model` and `effort` are optional |
-| `GET` | `/api/coordinators/{id}` | One coordinator, with its model |
-| `PATCH` | `/api/coordinators/{id}` | Rename, or change the model or the effort: send any of `{"name": "...", "model": "...", "effort": "..."}`. `null` for `model` or `effort` uses the harness default |
-| `DELETE` | `/api/coordinators/{id}` | Delete it and its chat for good. Returns `204` |
-| `GET` | `/api/coordinators/{id}/messages` | The chat history, oldest first |
-| `POST` | `/api/coordinators/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
-| `GET` | `/api/coordinators/{id}/stream` | Live events (server-sent events) |
+| `GET` | `/api/agents` | All agents, newest first. `?role=worker` keeps one role. `model` is always `null` here |
+| `POST` | `/api/agents` | Create one: `{"role": "...", "harness": "...", "name": "...", "model": "...", "effort": "..."}`. `model` and `effort` are optional |
+| `GET` | `/api/agents/{id}` | One agent, with its model |
+| `PATCH` | `/api/agents/{id}` | Rename, or change the model or the effort: send any of `{"name": "...", "model": "...", "effort": "..."}`. `null` for `model` or `effort` uses the harness default |
+| `DELETE` | `/api/agents/{id}` | Delete it and its chat for good. Returns `204` |
+| `GET` | `/api/agents/{id}/messages` | The chat history, oldest first |
+| `POST` | `/api/agents/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
+| `GET` | `/api/agents/{id}/stream` | Live events (server-sent events) |
 
-An unknown `id` returns `404`.
+An unknown `id` returns `404`. An unknown role returns `400`.
 
 The harness list is the harnesses of the Omnigent server's built-in
 agents, the same list the Omnigent web UI shows. `status` is `ready`,
@@ -207,15 +222,15 @@ list of its harness. An empty list means the harness takes no effort, and
 the web client then hides the choice.
 
 The app sends the effort to Omnigent as the session's `reasoning_effort`.
-A new coordinator starts with it (`claude-native` starts Claude Code with
+A new agent starts with it (`claude-native` starts Claude Code with
 `--effort <effort>`). A change during the chat goes to the running harness
 (`claude-native` gets `/effort <effort>` typed in its terminal; Claude Code
 then also saves it as its own default). Going back to the default does not
 change a running `claude-native` terminal; it applies the next time the
 terminal starts.
 
-The coordinator looks like
-`{"id": "...", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784}`.
+An agent looks like
+`{"id": "...", "role": "coordinator", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "effort": "high", "status": "idle", "created_at": 1796746784}`.
 
 A message looks like
 `{"id": "...", "role": "user", "text": "...", "created_at": 1796746784}`.
@@ -232,4 +247,4 @@ Lines that start with `:` are comments. The app sends one when the stream
 opens and then keepalive comments, so proxies do not hold or close it.
 
 The stream does not replay old events. On reconnect, read
-`/api/coordinators/{id}/messages` again.
+`/api/agents/{id}/messages` again.
