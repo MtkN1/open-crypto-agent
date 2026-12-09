@@ -47,8 +47,8 @@ uv run omnigent server   # listens on http://127.0.0.1:6767
 
 ## Run the app
 
-The app is a chat bot. You create one **coordinator** agent, then talk with
-it in one long conversation.
+The app is a chat bot. You create **coordinators**, then talk with each one
+in one long conversation. You can have many, each on its own harness.
 
 1. Start Omnigent on this machine. This starts the Omnigent server and
    a host that runs agents:
@@ -78,19 +78,23 @@ it in one long conversation.
 
 The app does not create anything when it starts. The web client:
 
-1. asks `GET /api/coordinator`. A `404` means there is no coordinator yet.
-   The chat screen still shows, but the input is turned off and a
-   "Create coordinator" button is shown.
-2. on that button, shows the harnesses (`GET /api/harnesses`) and their models
-   (`GET /api/harnesses/{harness}/models`), and lets the person pick.
-3. creates the coordinator with `POST /api/coordinator`.
-4. then chats with it.
+1. lists the coordinators (`GET /api/coordinators`). With none, the chat
+   screen still shows, but the input is turned off and a "New coordinator"
+   button is shown.
+2. on "New coordinator", shows the harnesses (`GET /api/harnesses`) and
+   their models (`GET /api/harnesses/{harness}/models`), and lets the
+   person pick a harness, a model, and a name.
+3. creates the coordinator with `POST /api/coordinators`.
+4. then chats with it. The URL has the coordinator id (`/c/<id>`).
 
-When you create the coordinator, the app installs `agents/coordinator/`
-on the Omnigent server as `coordinator`, with the harness you picked
-added to `config.yaml`. Then it creates one session labeled
-`oca.role=coordinator` on an online host. You can change the model later.
-You cannot change the harness of a session.
+When you create a coordinator, the app installs `agents/coordinator/` on
+the Omnigent server as `coordinator-<harness>` (for example
+`coordinator-claude-native`), with the harness added to `config.yaml`.
+Each harness needs its own agent, because a session follows the latest
+version of its agent. Then the app creates a session labeled
+`oca.role=coordinator` and `oca.harness=<harness>` on an online host. You
+can rename it and change the model later. You cannot change the harness
+of a session. Deleting a coordinator deletes its Omnigent session for good.
 
 You can change these with environment variables:
 
@@ -106,19 +110,24 @@ You can change these with environment variables:
 | --- | --- | --- |
 | `GET` | `/api/harnesses` | Harnesses you can pick, with their status on the host |
 | `GET` | `/api/harnesses/{harness}/models` | Models for a harness. Empty if the harness cannot list them |
-| `GET` | `/api/coordinator` | The coordinator. `404` if it does not exist yet |
-| `POST` | `/api/coordinator` | Create it: `{"harness": "...", "model": "..."}`. `model` is optional. `409` if it exists |
-| `PATCH` | `/api/coordinator` | Change the model: `{"model": "..."}`. `null` uses the harness default |
-| `GET` | `/api/coordinator/messages` | The chat history, oldest first |
-| `POST` | `/api/coordinator/messages` | Send `{"text": "..."}`. Returns `202` |
-| `GET` | `/api/coordinator/stream` | Live events (server-sent events) |
+| `GET` | `/api/coordinators` | All coordinators, newest first. `model` is always `null` here |
+| `POST` | `/api/coordinators` | Create one: `{"harness": "...", "name": "...", "model": "..."}`. `model` is optional |
+| `GET` | `/api/coordinators/{id}` | One coordinator, with its model |
+| `PATCH` | `/api/coordinators/{id}` | Rename or change the model: `{"name": "..."}`, `{"model": "..."}`, or both. `"model": null` uses the harness default |
+| `DELETE` | `/api/coordinators/{id}` | Delete it and its chat for good. Returns `204` |
+| `GET` | `/api/coordinators/{id}/messages` | The chat history, oldest first |
+| `POST` | `/api/coordinators/{id}/messages` | Send `{"text": "..."}`. Returns `202` |
+| `GET` | `/api/coordinators/{id}/stream` | Live events (server-sent events) |
+
+An unknown `id` returns `404`.
 
 The harness list is the harnesses of the Omnigent server's built-in
 agents, the same list the Omnigent web UI shows. `status` is `ready`,
-`needs-auth`, `binary-missing`, or `unavailable`.
+`needs-auth`, `binary-missing`, or `unavailable`. `label` is the name
+Omnigent gives the harness, or `null`.
 
 The coordinator looks like
-`{"session_id": "...", "harness": "claude-native", "model": "claude-opus-5-5", "status": "idle"}`.
+`{"id": "...", "name": "Claude Code coordinator", "harness": "claude-native", "model": "claude-opus-5-5", "status": "idle", "created_at": 1796746784}`.
 
 A message looks like
 `{"id": "...", "role": "user", "text": "...", "created_at": 1796746784}`.
@@ -135,4 +144,4 @@ Lines that start with `:` are comments. The app sends one when the stream
 opens and then keepalive comments, so proxies do not hold or close it.
 
 The stream does not replay old events. On reconnect, read
-`/api/coordinator/messages` again.
+`/api/coordinators/{id}/messages` again.

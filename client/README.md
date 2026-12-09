@@ -10,7 +10,7 @@ It follows the Omnigent web UI, but much smaller:
 - [Vite](https://vite.dev/) and [React](https://react.dev/) with TypeScript
 - [Tailwind CSS](https://tailwindcss.com/) v4
 - [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
-  Message Scroller, Message, Bubble, Input Group, and Dialog
+  Message Scroller, Message, Bubble, Input Group, Dialog, Alert Dialog, and Dropdown Menu
 - [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
 - [LobeHub icons](https://github.com/lobehub/lobe-icons) (MIT) for harness logos
 
@@ -49,11 +49,12 @@ pnpm build          # type check and build into client/dist/
 
 ```
 client/src/
-  App.tsx                                The layout: left pane and chat pane
+  App.tsx                                The layout, the coordinator list, and /c/<id> URLs
   lib/api.ts                             Calls to the FastAPI app
   lib/harnesses.ts                       Harness names, logos, and order
-  components/app-sidebar.tsx             The left pane
+  components/app-sidebar.tsx             The left pane: coordinators, rename, delete
   components/chat-screen.tsx             Chat with the coordinator. Turned off until it exists
-  components/create-coordinator-dialog.tsx  Pick a harness and model, create the coordinator
+  components/create-coordinator-dialog.tsx  Pick a harness, model, and name, create a coordinator
+  components/coordinator-dialogs.tsx     Rename and delete dialogs
   components/ui/                         shadcn/ui components
 ```

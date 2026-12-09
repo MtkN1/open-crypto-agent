@@ -15,10 +15,13 @@ export type Model = {
 }
 
 export type Coordinator = {
-  session_id: string
+  id: string
+  name: string
   harness: string | null
+  /** `null` for the harness default. Always `null` in the list. */
   model: string | null
   status: string
+  created_at: number
 }
 
 export type ChatMessage = {
@@ -52,6 +55,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(response.status, message)
   }
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -63,42 +67,58 @@ export function listModels(harness: string): Promise<Model[]> {
   return request(`/api/harnesses/${encodeURIComponent(harness)}/models`)
 }
 
-/** Returns `null` when the coordinator does not exist yet. */
-export async function getCoordinator(): Promise<Coordinator | null> {
-  try {
-    return await request<Coordinator>("/api/coordinator")
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null
-    throw error
-  }
+function coordinatorPath(id: string, rest = ""): string {
+  return `/api/coordinators/${encodeURIComponent(id)}${rest}`
 }
 
-export function createCoordinator(
-  harness: string,
+/** All coordinators, newest first. */
+export function listCoordinators(): Promise<Coordinator[]> {
+  return request("/api/coordinators")
+}
+
+export function getCoordinator(id: string): Promise<Coordinator> {
+  return request(coordinatorPath(id))
+}
+
+export function createCoordinator(input: {
+  harness: string
   model: string | null
+  name: string
+}): Promise<Coordinator> {
+  return request("/api/coordinators", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
+/** Send only what changes. `model: null` goes back to the harness default. */
+export function updateCoordinator(
+  id: string,
+  changes: { name?: string; model?: string | null }
 ): Promise<Coordinator> {
-  return request("/api/coordinator", {
-    method: "POST",
-    body: JSON.stringify({ harness, model }),
-  })
-}
-
-export function setModel(model: string | null): Promise<Coordinator> {
-  return request("/api/coordinator", {
+  return request(coordinatorPath(id), {
     method: "PATCH",
-    body: JSON.stringify({ model }),
+    body: JSON.stringify(changes),
   })
 }
 
-export function listMessages(): Promise<ChatMessage[]> {
-  return request("/api/coordinator/messages")
+/** Delete a coordinator and its chat for good. */
+export function deleteCoordinator(id: string): Promise<void> {
+  return request(coordinatorPath(id), { method: "DELETE" })
 }
 
-export async function sendMessage(text: string): Promise<string> {
-  const result = await request<{ id: string }>("/api/coordinator/messages", {
-    method: "POST",
-    body: JSON.stringify({ text }),
-  })
+export function listMessages(id: string): Promise<ChatMessage[]> {
+  return request(coordinatorPath(id, "/messages"))
+}
+
+export async function sendMessage(id: string, text: string): Promise<string> {
+  const result = await request<{ id: string }>(
+    coordinatorPath(id, "/messages"),
+    {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }
+  )
   return result.id
 }
 
@@ -110,10 +130,10 @@ export type StreamHandlers = {
 }
 
 /** Follow live chat events. Returns a function that stops it. */
-export function followStream(handlers: StreamHandlers): () => void {
+export function followStream(id: string, handlers: StreamHandlers): () => void {
   // EventSource reconnects by itself. The stream does not replay old
   // events, so the caller reloads the history on every open.
-  const source = new EventSource("/api/coordinator/stream")
+  const source = new EventSource(coordinatorPath(id, "/stream"))
   source.onopen = () => handlers.onOpen()
   source.addEventListener("text_delta", (event) => {
     handlers.onTextDelta((JSON.parse(event.data) as { delta: string }).delta)
