@@ -19,5 +19,7 @@ strategy: you test it, build it, and keep it running well.
 - When the idea does not work, set the idea to `failed` and write why.
 - For Python code, use uv commands (`uv init`, `uv add`). Do not write
   `pyproject.toml` by hand.
-- You cannot place real trades or deploy with real money yet. Do not ask
-  for API keys, and do not write secrets in the workspace.
+- Run and deploy your strategy as a bot, and use exchange keys, as the
+  operations rules below say. Stay inside the money and risk that
+  `knowledge/policy.md` allows. If it says nothing about real money, do
+  not trade with real money. Ask the person first.

@@ -7,6 +7,7 @@ import {
   RenameAgentDialog,
 } from "@/components/agent-dialogs"
 import { CreateAgentDialog } from "@/components/create-agent-dialog"
+import { SecretsDialog } from "@/components/secrets-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { getAgent, listAgents, type Agent, type Role } from "@/lib/api"
 
@@ -51,6 +52,7 @@ export function App() {
   const [createRole, setCreateRole] = React.useState<Role>("coordinator")
   const [renaming, setRenaming] = React.useState<Agent | null>(null)
   const [deleting, setDeleting] = React.useState<Agent | null>(null)
+  const [secretsOpen, setSecretsOpen] = React.useState(false)
 
   React.useEffect(() => {
     let active = true
@@ -153,6 +155,7 @@ export function App() {
         onCreate={openCreate}
         onRename={setRenaming}
         onDelete={setDeleting}
+        onSecrets={() => setSecretsOpen(true)}
       />
       <main className="flex min-w-0 flex-1 flex-col">{main}</main>
       <CreateAgentDialog
@@ -167,6 +170,7 @@ export function App() {
         onClose={() => setRenaming(null)}
         onRenamed={onChanged}
       />
+      <SecretsDialog open={secretsOpen} onOpenChange={setSecretsOpen} />
       <DeleteAgentDialog
         agent={deleting}
         onClose={() => setDeleting(null)}

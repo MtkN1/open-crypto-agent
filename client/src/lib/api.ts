@@ -161,3 +161,32 @@ export function followStream(id: string, handlers: StreamHandlers): () => void {
   })
   return () => source.close()
 }
+
+/** A saved secret. The app never sends its value to the web client. */
+export type Secret = {
+  name: string
+  note: string
+  updated_at: number
+}
+
+export function listSecrets(): Promise<Secret[]> {
+  return request("/api/secrets")
+}
+
+/** Save a secret, or change it. `name` is lowercase letters, digits, and dashes. */
+export function saveSecret(
+  name: string,
+  value: string,
+  note: string
+): Promise<Secret> {
+  return request(`/api/secrets/${encodeURIComponent(name)}`, {
+    method: "PUT",
+    body: JSON.stringify({ value, note }),
+  })
+}
+
+export function deleteSecret(name: string): Promise<void> {
+  return request(`/api/secrets/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  })
+}

@@ -17,7 +17,7 @@ from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
     from pathlib import Path
 
     from omnigent_client import OmnigentClient
@@ -30,6 +30,25 @@ HARNESS_LABEL_KEY = "oca.harness"
 
 WORKSPACE_FILE = "WORKSPACE.md"
 """The workspace rules in ``agents/``. The app adds them to every role's prompt."""
+
+OPERATIONS_FILE = "OPERATIONS.md"
+"""The rules for secrets, bots, deploys, and backups in ``agents/``.
+
+The app adds them to every role's prompt, after the workspace rules.
+"""
+
+NO_SANDBOX = """
+os_env:
+  type: caller_process
+  sandbox:
+    type: none
+"""
+"""Run agents without the Omnigent sandbox.
+
+Agents have the same rights as the person who runs the app. They need this
+to use tools like ``aws``, ``gcloud``, and ``gh`` with the person's login,
+which live in the home folder that the sandbox hides.
+"""
 
 PROMPT_FILE = "AGENTS.md"
 
@@ -157,17 +176,20 @@ def bundle_agent(
     path: Path,
     role: str,
     harness: str,
-    workspace_rules: Path | None = None,
+    *,
+    rules: Sequence[Path] = (),
     mcp_url: str | None = None,
 ) -> bytes:
     """Pack the agent directory of ``role`` into a gzipped tarball.
 
     ``config.yaml`` must be named ``role`` and must not have an
     ``executor`` block. This renames the agent with :func:`agent_name` and
-    adds an ``executor`` block with the harness.
+    adds an ``executor`` block with the harness, and an ``os_env`` block
+    that turns off the sandbox (see :data:`NO_SANDBOX`).
 
-    If ``workspace_rules`` is a file, its text goes at the end of
-    ``AGENTS.md``, so every role follows the same workspace rules.
+    The text of each file in ``rules`` that exists goes at the end of
+    ``AGENTS.md``, in order, so every role follows the same rules (the
+    workspace rules, then the operations rules).
 
     If ``mcp_url`` is set, this adds the app's MCP server at that URL to
     ``config.yaml``. Then ``config.yaml`` must not have a ``tools`` block.
@@ -177,12 +199,7 @@ def bundle_agent(
         msg = f"{path} has no config.yaml"
         raise AgentError(msg)
     config = config_path.read_text()
-    if any(line.startswith("executor:") for line in config.splitlines()):
-        msg = f"{config_path} must not set executor; the app sets the harness"
-        raise AgentError(msg)
-    if mcp_url and any(line.startswith("tools:") for line in config.splitlines()):
-        msg = f"{config_path} must not set tools; the app adds its MCP server"
-        raise AgentError(msg)
+    _check_config(config_path, config, mcp_url=mcp_url)
     lines = config.splitlines()
     if f"name: {role}" not in lines:
         msg = f"{config_path} must have `name: {role}`"
@@ -194,13 +211,15 @@ def bundle_agent(
     config = (
         config.rstrip("\n")
         + f"\n\nexecutor:\n  type: omnigent\n  config:\n    harness: {harness}\n"
+        + NO_SANDBOX
     )
     if mcp_url:
         config += f"\ntools:\n  {MCP_SERVER_KEY}:\n    type: mcp\n    url: {mcp_url}\n"
     prompt_path = path / PROMPT_FILE
     prompt = prompt_path.read_text() if prompt_path.is_file() else ""
-    if workspace_rules is not None and workspace_rules.is_file():
-        prompt = prompt.rstrip("\n") + "\n\n" + workspace_rules.read_text()
+    for rule in rules:
+        if rule.is_file():
+            prompt = prompt.rstrip("\n") + "\n\n" + rule.read_text()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         _add_bytes(tar, "config.yaml", config.encode())
@@ -210,6 +229,18 @@ def bundle_agent(
             if file not in {config_path, prompt_path}:
                 tar.add(file, arcname=file.relative_to(path).as_posix())
     return buffer.getvalue()
+
+
+def _check_config(config_path: Path, config: str, *, mcp_url: str | None) -> None:
+    """Raise ``AgentError`` if ``config.yaml`` sets what the app sets."""
+    keys = {line.partition(":")[0] for line in config.splitlines()}
+    for key in ("executor", "os_env"):
+        if key in keys:
+            msg = f"{config_path} must not set {key}; the app sets it"
+            raise AgentError(msg)
+    if mcp_url and "tools" in keys:
+        msg = f"{config_path} must not set tools; the app adds its MCP server"
+        raise AgentError(msg)
 
 
 def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
@@ -548,7 +579,10 @@ class Agents:
             self._agents_dir / role,
             role,
             harness,
-            workspace_rules=self._agents_dir / WORKSPACE_FILE,
+            rules=[
+                self._agents_dir / WORKSPACE_FILE,
+                self._agents_dir / OPERATIONS_FILE,
+            ],
             mcp_url=self._mcp_url if role in MCP_ROLES else None,
         )
         response = await self._http.post(
