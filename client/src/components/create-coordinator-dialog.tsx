@@ -1,0 +1,270 @@
+import * as React from "react"
+import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react"
+
+import { HarnessIcon } from "@/components/harness-icon"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  createCoordinator,
+  listHarnesses,
+  listModels,
+  type Coordinator,
+  type Harness,
+  type Model,
+} from "@/lib/api"
+import {
+  harnessInfo,
+  isReady,
+  isSelectable,
+  sortHarnesses,
+  STATUS_TEXT,
+} from "@/lib/harnesses"
+import { cn } from "@/lib/utils"
+
+const DEFAULT_MODEL = "__default__"
+
+export function CreateCoordinatorDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onCreated: (coordinator: Coordinator) => void
+}) {
+  const [harnesses, setHarnesses] = React.useState<Harness[] | null>(null)
+  const [harness, setHarness] = React.useState<string>("")
+  const [models, setModels] = React.useState<Model[]>([])
+  const [model, setModel] = React.useState<string>(DEFAULT_MODEL)
+  const [creating, setCreating] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [showMore, setShowMore] = React.useState(false)
+
+  // Load the harnesses each time the dialog opens, so the status is fresh.
+  React.useEffect(() => {
+    if (!open) return
+    let active = true
+    listHarnesses()
+      .then((list) => {
+        if (!active) return
+        setError(null)
+        const sorted = sortHarnesses(list)
+        setHarnesses(sorted)
+        // Show the harnesses that are not ready only when none is ready.
+        setShowMore(!sorted.some(isReady))
+        // Start with the first one that works, or one that only needs sign-in.
+        const first = sorted.find(isSelectable)
+        setHarness((current) => current || first?.id || "")
+      })
+      .catch((e: Error) => active && setError(e.message))
+    return () => {
+      active = false
+    }
+  }, [open])
+
+  React.useEffect(() => {
+    if (!harness) return
+    let active = true
+    listModels(harness)
+      .then((list) => {
+        if (!active) return
+        setModels(list)
+        setModel(DEFAULT_MODEL)
+      })
+      .catch(() => active && setModels([]))
+    return () => {
+      active = false
+    }
+  }, [harness])
+
+  async function create(event: React.FormEvent) {
+    event.preventDefault()
+    setCreating(true)
+    setError(null)
+    try {
+      onCreated(
+        await createCoordinator(harness, model === DEFAULT_MODEL ? null : model)
+      )
+      onOpenChange(false)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form onSubmit={create} className="flex min-w-0 flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Create the coordinator</DialogTitle>
+            <DialogDescription>
+              Pick the harness the coordinator runs on. You can change the model
+              later, but not the harness.
+            </DialogDescription>
+          </DialogHeader>
+          <HarnessPicker
+            harnesses={harnesses}
+            value={harness}
+            onChange={setHarness}
+            showMore={showMore}
+            onShowMoreChange={setShowMore}
+          />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="model">Model</Label>
+            <Select value={model} onValueChange={setModel} disabled={!harness}>
+              <SelectTrigger id="model" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+                {models.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.name}
+                    <span className="text-muted-foreground">{m.id}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="submit" disabled={!harness || creating}>
+              {creating && <Spinner />}
+              Create
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function HarnessPicker({
+  harnesses,
+  value,
+  onChange,
+  showMore,
+  onShowMoreChange,
+}: {
+  harnesses: Harness[] | null
+  value: string
+  onChange: (id: string) => void
+  showMore: boolean
+  onShowMoreChange: (show: boolean) => void
+}) {
+  if (!harnesses) {
+    return (
+      <div className="flex justify-center py-6">
+        <Spinner />
+      </div>
+    )
+  }
+  const ready = harnesses.filter(isReady)
+  const others = harnesses.filter((h) => !isReady(h))
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Label id="harness-label">Harness</Label>
+      {ready.length === 0 && (
+        <p className="flex items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+          <span>
+            No harness is ready on this machine. Run{" "}
+            <code className="font-mono">omnigent setup</code> on the host, or
+            pick one that only needs sign-in.
+          </span>
+        </p>
+      )}
+      <RadioGroup
+        aria-labelledby="harness-label"
+        value={value}
+        onValueChange={onChange}
+        // Keep the dialog inside the window when every harness is shown.
+        className="-mx-1 flex max-h-[min(24rem,50svh)] min-w-0 flex-col gap-1.5 overflow-y-auto px-1 py-0.5"
+      >
+        {ready.map((h) => (
+          <HarnessOption key={h.id} harness={h} checked={h.id === value} />
+        ))}
+        {others.length > 0 && (
+          <button
+            type="button"
+            className="flex items-center gap-1 self-start py-1 text-xs text-muted-foreground hover:text-foreground"
+            aria-expanded={showMore}
+            onClick={() => onShowMoreChange(!showMore)}
+          >
+            <ChevronDownIcon
+              className={cn(
+                "size-3.5 transition-transform",
+                !showMore && "-rotate-90"
+              )}
+            />
+            {showMore ? "Hide" : "Show"} {others.length} more that need setup
+          </button>
+        )}
+        {showMore &&
+          others.map((h) => (
+            <HarnessOption key={h.id} harness={h} checked={h.id === value} />
+          ))}
+      </RadioGroup>
+    </div>
+  )
+}
+
+function HarnessOption({
+  harness,
+  checked,
+}: {
+  harness: Harness
+  checked: boolean
+}) {
+  const info = harnessInfo(harness.id, harness.label)
+  const disabled = !isSelectable(harness)
+  const id = `harness-${harness.id}`
+  return (
+    <label
+      htmlFor={id}
+      className={cn(
+        "flex items-center gap-3 rounded-lg border px-3 transition-colors",
+        disabled ? "py-1.5" : "py-2",
+        disabled
+          ? "cursor-not-allowed opacity-50"
+          : "cursor-pointer hover:bg-muted/50",
+        checked && "border-primary bg-muted/50"
+      )}
+    >
+      <RadioGroupItem id={id} value={harness.id} disabled={disabled} />
+      <HarnessIcon id={harness.id} label={harness.label} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium">{info.label}</span>
+        {!disabled && (
+          <span className="truncate text-xs text-muted-foreground">
+            {info.note ?? harness.id}
+          </span>
+        )}
+      </span>
+      {!isReady(harness) && (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {STATUS_TEXT[harness.status] ?? harness.status}
+        </span>
+      )}
+    </label>
+  )
+}

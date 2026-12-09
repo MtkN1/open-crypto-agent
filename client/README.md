@@ -1,0 +1,59 @@
+# client
+
+The web client for Open Crypto Agent. It talks to the FastAPI app in
+`server/` through `/api`.
+
+## Stack
+
+It follows the Omnigent web UI, but much smaller:
+
+- [Vite](https://vite.dev/) and [React](https://react.dev/) with TypeScript
+- [Tailwind CSS](https://tailwindcss.com/) v4
+- [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
+  Message Scroller, Message, Bubble, Input Group, and Dialog
+- [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
+- [LobeHub icons](https://github.com/lobehub/lobe-icons) (MIT) for harness logos
+
+shadcn/ui copies component code into `client/src/components/ui/`. You own that code.
+Add more components with `pnpm dlx shadcn@latest add <name>`.
+
+## Develop
+
+Run every `pnpm` command from the repository root, not from `client/`.
+`package.json` and the config files (`vite.config.ts`, `tsconfig*.json`,
+`eslint.config.js`, `components.json`) live in the root, like
+`pyproject.toml` for `server/`. Vite uses `client/` as its root.
+
+You need Node.js 22 or newer and pnpm (see `packageManager` in
+`package.json`; `corepack enable` installs it).
+
+Start Omnigent and the FastAPI app first (see the root `README.md`). Then:
+
+```sh
+pnpm install
+pnpm dev        # http://localhost:5173
+```
+
+The Vite dev server sends `/api` to the FastAPI app on
+`http://127.0.0.1:8000`, so start the app on that port.
+
+Checks:
+
+```sh
+pnpm lint
+pnpm format:check   # pnpm format fixes it
+pnpm build          # type check and build into client/dist/
+```
+
+## Layout
+
+```
+client/src/
+  App.tsx                                The layout: left pane and chat pane
+  lib/api.ts                             Calls to the FastAPI app
+  lib/harnesses.ts                       Harness names, logos, and order
+  components/app-sidebar.tsx             The left pane
+  components/chat-screen.tsx             Chat with the coordinator. Turned off until it exists
+  components/create-coordinator-dialog.tsx  Pick a harness and model, create the coordinator
+  components/ui/                         shadcn/ui components
+```

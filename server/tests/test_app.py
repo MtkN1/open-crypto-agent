@@ -12,6 +12,7 @@ from open_crypto_agent.coordinator import (
     CoordinatorExistsError,
     CoordinatorInfo,
     Harness,
+    KeepAlive,
     MessageDone,
     Model,
     NoCoordinatorError,
@@ -76,6 +77,7 @@ class FakeCoordinator:
 
     async def events(self) -> AsyncIterator[ChatEvent]:
         yield StatusChanged(status="running")
+        yield KeepAlive()
         yield TextDelta(delta="Hel")
         yield MessageDone(HELLO)
 
@@ -88,7 +90,7 @@ def client_with(coordinator: FakeCoordinator) -> TestClient:
 def test_list_harnesses_and_models() -> None:
     with client_with(FakeCoordinator()) as client:
         assert client.get("/api/harnesses").json() == [
-            {"id": "claude-native", "status": "ready"}
+            {"id": "claude-native", "status": "ready", "label": None}
         ]
         models = client.get("/api/harnesses/claude-native/models").json()
         bad = client.get("/api/harnesses/bad/models")
@@ -150,7 +152,9 @@ def test_stream_sends_server_sent_events() -> None:
         response = client.get("/api/coordinator/stream")
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.text == (
+        ": connected\n\n"
         'event: status\ndata: {"status": "running", "error": null}\n\n'
+        ": keepalive\n\n"
         'event: text_delta\ndata: {"delta": "Hel"}\n\n'
         'event: message\ndata: {"id": "a1", "role": "assistant", "text": "Hello", '
         '"created_at": null}\n\n'

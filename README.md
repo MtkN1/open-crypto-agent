@@ -6,15 +6,19 @@ Crypto agent system — trading ideas in, live strategies out.
 ```
 pyproject.toml    The only Python project (uv, package `open_crypto_agent`)
 uv.lock
+package.json      The only Node.js project (pnpm, code in `client/`)
+pnpm-lock.yaml
 agents/coordinator/  The coordinator agent definition (Omnigent agent bundle)
+client/           Web client (Vite, React, shadcn/ui, pnpm). See client/README.md
 server/           Python backend
   src/open_crypto_agent/
   tests/
 ```
 
-A web client will live in `client/` later.
 The root `pyproject.toml` points to `server/src`, so you run all uv
-commands from the repository root.
+commands from the repository root. In the same way, the root `package.json`
+and `vite.config.ts` point to `client/`, so you run all pnpm commands from
+the repository root too.
 
 ## Develop the server
 
@@ -53,16 +57,31 @@ it in one long conversation.
    uv run omnigent start
    ```
 
+   On Linux, the Claude Code harness (`claude-native`) also needs
+   [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) for
+   the Omnigent sandbox. Without it, the harness fails before Claude
+   starts. Install it with your package manager, for example
+   `sudo apt install bubblewrap`.
+
 2. Start the app:
 
    ```sh
    uv run fastapi dev server/src/open_crypto_agent/app.py
    ```
 
+3. Start the web client and open http://localhost:5173:
+
+   ```sh
+   pnpm install
+   pnpm dev
+   ```
+
 The app does not create anything when it starts. The web client:
 
 1. asks `GET /api/coordinator`. A `404` means there is no coordinator yet.
-2. shows the harnesses (`GET /api/harnesses`) and their models
+   The chat screen still shows, but the input is turned off and a
+   "Create coordinator" button is shown.
+2. on that button, shows the harnesses (`GET /api/harnesses`) and their models
    (`GET /api/harnesses/{harness}/models`), and lets the person pick.
 3. creates the coordinator with `POST /api/coordinator`.
 4. then chats with it.
@@ -111,6 +130,9 @@ The stream sends these events:
 - `message`: a saved message, in the same shape as above.
 - `status`: `{"status": "running", "error": null}`. The status is
   `running`, `idle`, `failed`, and so on.
+
+Lines that start with `:` are comments. The app sends one when the stream
+opens and then keepalive comments, so proxies do not hold or close it.
 
 The stream does not replay old events. On reconnect, read
 `/api/coordinator/messages` again.

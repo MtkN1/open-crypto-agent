@@ -20,6 +20,7 @@ from open_crypto_agent.coordinator import (
     CoordinatorExistsError,
     CoordinatorInfo,
     Harness,
+    KeepAlive,
     MessageDone,
     Model,
     NoCoordinatorError,
@@ -88,6 +89,7 @@ async def coordinator_error(_request: Request, error: CoordinatorError) -> JSONR
 class HarnessOut(BaseModel):
     id: str
     status: str
+    label: str | None = None
 
 
 class ModelOut(BaseModel):
@@ -179,6 +181,10 @@ async def send_message(body: SendIn, request: Request) -> SendOut:
 
 def _sse(event: ChatEvent) -> str:
     match event:
+        case KeepAlive():
+            # An SSE comment. Clients ignore it, but it keeps proxies from
+            # closing an idle stream.
+            return ": keepalive\n\n"
         case TextDelta():
             name, data = "text_delta", {"delta": event.delta}
         case MessageDone():
@@ -193,13 +199,17 @@ async def stream(request: Request) -> StreamingResponse:
     """Stream live chat events as server-sent events.
 
     Events: ``text_delta`` (a piece of the answer), ``message`` (a saved
-    message), and ``status`` (the session status).
+    message), and ``status`` (the session status). Lines that start with
+    ``:`` are comments that keep the stream alive.
     """
     service = _service(request)
     if await service.info() is None:
         raise NoCoordinatorError
 
     async def body() -> AsyncIterator[str]:
+        # Send something at once, so proxies (like the Vite dev server) pass
+        # the response headers on and the browser sees the stream open.
+        yield ": connected\n\n"
         async for event in service.events():
             yield _sse(event)
 

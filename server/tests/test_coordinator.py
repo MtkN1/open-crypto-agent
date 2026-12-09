@@ -15,6 +15,7 @@ from open_crypto_agent.coordinator import (
     CoordinatorError,
     CoordinatorExistsError,
     Harness,
+    KeepAlive,
     MessageDone,
     Model,
     NoCoordinatorError,
@@ -162,7 +163,10 @@ def test_stream_events() -> None:
     assert stream_event_to_chat_event(idle) == StatusChanged(status="idle")
 
     beat = SimpleNamespace(type="session.heartbeat")
-    assert stream_event_to_chat_event(beat) is None
+    assert stream_event_to_chat_event(beat) == KeepAlive()
+
+    presence = SimpleNamespace(type="session.presence")
+    assert stream_event_to_chat_event(presence) is None
 
 
 def session_row(
@@ -195,7 +199,7 @@ class FakeOmnigent:
         self.posted: list[dict[str, Any]] = []
         self.model: str | None = None
 
-    def route(  # noqa: PLR0911 - one branch per route.
+    def route(  # noqa: C901, PLR0911 - one branch per route.
         self, method: str, path: str, content: bytes
     ) -> tuple[int, Any]:
         route = (method, path)
@@ -211,6 +215,9 @@ class FakeOmnigent:
                 {"name": "mine", "harness": "codex", "builtin": False},
             ]
             return 200, ({"data": agents, "has_more": False})
+        if route == ("GET", "/v1/harnesses"):
+            rows = [{"id": "claude-sdk", "label": "Claude SDK"}, {"id": "codex"}]
+            return 200, ({"data": rows, "setup_steps": {}})
         if route == ("POST", "/v1/agents"):
             self.installed.append(read_bundle(_bundle_from(content)))
             return 200, ({"id": AGENT_ID, "name": "coordinator"})
@@ -298,7 +305,7 @@ async def test_harnesses_come_from_builtin_agents(tmp_path: Path) -> None:
     async with client:
         assert await coordinator.harnesses() == [
             Harness(id="claude-native", status="ready"),
-            Harness(id="claude-sdk", status="needs-auth"),
+            Harness(id="claude-sdk", status="needs-auth", label="Claude SDK"),
         ]
 
 
