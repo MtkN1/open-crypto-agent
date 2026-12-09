@@ -1,0 +1,18 @@
+# Daemons for `mise run start <folder>`. The app itself is not here, because
+# it needs the workspace folder. `mise run start` starts it with
+# `pitchfork run app -- ...`. See server/src/open_crypto_agent/launch.py.
+
+[daemons.omnigent]
+run = "uv run omnigent server --no-open"
+mise = true
+ready_http = "http://127.0.0.1:6767/health"
+
+[daemons.omnigent-host]
+run = "uv run omnigent host --server http://127.0.0.1:6767 --no-open --non-interactive"
+mise = true
+depends = ["omnigent"]
+
+[daemons.web]
+run = "pnpm dev"
+mise = true
+ready_output = "ready in"

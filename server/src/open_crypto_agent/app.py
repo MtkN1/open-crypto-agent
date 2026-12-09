@@ -1,7 +1,6 @@
 """The FastAPI app."""
 
 import json
-import os
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -57,18 +56,26 @@ class CoordinatorService(Protocol):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Connect to Omnigent, unless a test already set the coordinators."""
+    """Connect to Omnigent, unless a test already set the coordinators.
+
+    The workspace comes from ``app.state.workspace``. ``python -m
+    open_crypto_agent --workspace <folder>`` sets it before the app starts.
+    """
     if getattr(app.state, "coordinators", None) is not None:
         yield
         return
-    url = os.environ.get("OCA_OMNIGENT_URL", DEFAULT_OMNIGENT_URL)
-    agent_dir = Path(
-        os.environ.get("OCA_COORDINATOR_AGENT_DIR", str(DEFAULT_AGENT_DIR))
-    )
-    workspace = os.environ.get("OCA_WORKSPACE", str(REPO_ROOT))
+    workspace = getattr(app.state, "workspace", None)
+    if workspace is None:
+        msg = (
+            "no workspace. Start the app with "
+            "`python -m open_crypto_agent --workspace <folder>`"
+        )
+        raise RuntimeError(msg)
+    url = DEFAULT_OMNIGENT_URL
+    agent_dir = DEFAULT_AGENT_DIR
     async with OmnigentClient(base_url=url) as client:
         coordinators = Coordinators(
-            client, base_url=url, agent_dir=agent_dir, workspace=workspace
+            client, base_url=url, agent_dir=agent_dir, workspace=str(workspace)
         )
         app.state.coordinators = coordinators
         try:
