@@ -109,6 +109,19 @@ async def check_can_create(agents: Agents, role: str, limits: Limits) -> None:
             raise AgentError(msg)
 
 
+async def send_first_message(agents: Agents, agent_id: str, text: str) -> str:
+    """Send the first message to a new agent. Return ``sent``, or why not.
+
+    The agent exists either way. An error would make the caller create it
+    again, so this says what failed instead of raising.
+    """
+    try:
+        await agents.send(agent_id, text)
+    except AgentError as error:
+        return f"not sent: {error}. Send it again with send_to_agent."
+    return "sent"
+
+
 def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
     """Build the MCP server.
 
@@ -172,6 +185,9 @@ def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
         every_minutes: Minutes between two scheduled runs. Leave it out
           for 30.
 
+        If the first message cannot be sent, the agent is still created and
+        the result says so. Send the message again with send_to_agent.
+
         There is a limit on the number of workers. When it is reached, this
         fails: leave the idea as a seed and try again later.
         """
@@ -182,9 +198,10 @@ def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
         created = await agents.create(
             role, chosen, model, name, effort, schedule=schedule
         )
+        row = _agent_row(created)
         if message:
-            await agents.send(created.id, message)
-        return _agent_row(created)
+            row["first_message"] = await send_first_message(agents, created.id, message)
+        return row
 
     @mcp.tool()
     async def set_schedule(

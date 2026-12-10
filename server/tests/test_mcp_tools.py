@@ -114,6 +114,25 @@ def test_create_a_worker_with_a_first_message(
         "You own knowledge/ideas/funding-rate-carry.md."
     ]
     assert omnigent.session(created["id"])["status"] == "running"
+    assert created["first_message"] == "sent"
+
+
+def test_create_still_answers_when_the_first_message_fails(
+    client: TestClient, omnigent: OmnigentEmulator
+) -> None:
+    omnigent.fail_next_on("POST", "/events")
+    created = result_data(
+        call(client, "create_agent", role="worker", name="w", message="Start.")
+    )
+    assert created["role"] == "worker"
+    assert created["first_message"].startswith("not sent: Omnigent did not answer")
+    assert created["first_message"].endswith("Send it again with send_to_agent.")
+    # One agent, so a retry with send_to_agent does not make a second one.
+    assert len(omnigent.created) == 1
+    sent = result_data(
+        call(client, "send_to_agent", agent_id=created["id"], text="Start.")
+    )
+    assert sent == "sent"
 
 
 def test_create_with_a_schedule(client: TestClient) -> None:

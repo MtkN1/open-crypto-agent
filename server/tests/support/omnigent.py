@@ -137,7 +137,7 @@ class OmnigentEmulator:
         self._clock = itertools.count(1_796_000_000)
         self._down = False
         self._fail_next: int | None = None
-        self._fail_method: tuple[str, int] | None = None
+        self._fail_method: tuple[str, str, int] | None = None
 
     # -- What tests set up and check --------------------------------------
 
@@ -169,9 +169,9 @@ class OmnigentEmulator:
         """Answer the next request with ``status``."""
         self._fail_next = status
 
-    def fail_next_on(self, method: str, status: int = 500) -> None:
-        """Answer the next request with ``method`` with ``status``."""
-        self._fail_method = (method, status)
+    def fail_next_on(self, method: str, path_end: str = "", status: int = 500) -> None:
+        """Answer the next ``method`` request to a path ending in ``path_end``."""
+        self._fail_method = (method, path_end, status)
 
     def add_session(
         self,
@@ -546,8 +546,12 @@ class OmnigentEmulator:
         if self._fail_next is not None:
             status, self._fail_next = self._fail_next, None
             return status, failure, None
-        if self._fail_method is not None and self._fail_method[0] == method:
-            status, self._fail_method = self._fail_method[1], None
+        if (
+            self._fail_method is not None
+            and self._fail_method[0] == method
+            and url.path.endswith(self._fail_method[1])
+        ):
+            status, self._fail_method = self._fail_method[2], None
             return status, failure, None
         query = {k: v[-1] for k, v in parse_qs(url.query.decode()).items()}
         parts = url.path.strip("/").split("/")
