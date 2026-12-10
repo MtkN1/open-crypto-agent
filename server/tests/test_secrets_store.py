@@ -1,10 +1,10 @@
+import json
 import stat
 from typing import TYPE_CHECKING
 
 import pytest
 from open_crypto_agent.secrets_store import (
     FILE_MODE,
-    KINDS,
     NoSecretError,
     SecretError,
     SecretStore,
@@ -66,10 +66,6 @@ def test_values_are_trimmed_and_checked(tmp_path: Path) -> None:
         store.set("b", "other", BINANCE)
 
 
-def test_kinds() -> None:
-    assert list(KINDS) == ["exchange", "exchange-passphrase", "wallet"]
-
-
 def test_file_is_only_for_the_owner(tmp_path: Path) -> None:
     store = SecretStore(tmp_path / "secrets.json")
     store.set("a", "exchange", BINANCE)
@@ -87,3 +83,13 @@ def test_bad_file(tmp_path: Path) -> None:
     path.write_text("not json")
     with pytest.raises(SecretError):
         SecretStore(path).all()
+
+
+def test_a_hand_edited_date_reads_as_zero(tmp_path: Path) -> None:
+    path = tmp_path / "secrets.json"
+    store = SecretStore(path)
+    store.set("a", "exchange", {"api_key": "k", "api_secret": "s"})
+    data = json.loads(path.read_text())
+    data["a"]["updated_at"] = "yesterday"
+    path.write_text(json.dumps(data))
+    assert [s.updated_at for s in store.all()] == [0]

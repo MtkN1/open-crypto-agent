@@ -7,10 +7,12 @@ pushes, it checks that no saved secret value is in the commits.
 
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 COMMIT_MESSAGE = "Back up the workspace"
@@ -128,3 +130,28 @@ def backup(workspace: Path, secret_values: list[str]) -> BackupResult:
     return BackupResult(
         committed=committed, pushed=True, message="Committed and pushed."
     )
+
+
+class Backups:
+    """The backups of one workspace, one at a time.
+
+    "Back up now" and the timer can ask at the same moment. Two backups at
+    once would run ``git add`` and ``git commit`` on the same repository,
+    and one would fail on Git's ``index.lock``. So a second backup waits
+    for the first one to end. ``secret_values`` returns the values to look
+    for, read again for each backup.
+    """
+
+    def __init__(self, workspace: Path, secret_values: Callable[[], list[str]]) -> None:
+        self.workspace = workspace
+        self._secret_values = secret_values
+        self._lock = threading.Lock()
+        self.last: BackupResult | None = None
+        """What the last backup did, or ``None`` before the first one."""
+
+    def run(self) -> BackupResult:
+        """Back up now (see :func:`backup`). Wait if a backup is running."""
+        with self._lock:
+            result = backup(self.workspace, self._secret_values())
+            self.last = result
+            return result

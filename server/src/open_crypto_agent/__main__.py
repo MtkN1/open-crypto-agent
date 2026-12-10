@@ -5,11 +5,10 @@ from typing import Annotated
 import typer
 import uvicorn
 
-from open_crypto_agent.app import CLIENT_DIST, DEFAULT_PORT, app, serve_client
+from open_crypto_agent.app import CLIENT_DIST, AppConfig, create_app
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS
+from open_crypto_agent.settings import DEFAULT_HOST, DEFAULT_PORT
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
-
-DEFAULT_HOST = "127.0.0.1"
 
 cli = typer.Typer(add_completion=False)
 
@@ -46,18 +45,20 @@ def main(
     except WorkspaceError as error:
         typer.echo(f"error: {error}", err=True)
         raise typer.Exit(1) from error
-    app.state.workspace = folder
-    app.state.port = port
-    app.state.max_workers = max_workers
-    if (CLIENT_DIST / "index.html").is_file():
-        serve_client(app, CLIENT_DIST)
-    else:
+    built = (CLIENT_DIST / "index.html").is_file()
+    if not built:
         typer.echo(
             "The web client is not built, so only the API runs. "
             "Run `pnpm build` to build it.",
             err=True,
         )
-    uvicorn.run(app, host=host, port=port)
+    config = AppConfig(
+        workspace=folder,
+        port=port,
+        max_workers=max_workers,
+        client_dist=CLIENT_DIST if built else None,
+    )
+    uvicorn.run(create_app(config), host=host, port=port)
 
 
 if __name__ == "__main__":

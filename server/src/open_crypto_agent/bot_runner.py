@@ -24,11 +24,18 @@ MASK = "***"
 cli = typer.Typer(add_completion=False)
 
 
-def redact(line: str, values: list[str]) -> str:
-    """Replace each secret value in ``line`` with ``***``."""
-    for value in values:
-        line = line.replace(value, MASK)
-    return line
+class Redactor:
+    """Hide secret values in lines of text."""
+
+    def __init__(self, values: list[str]) -> None:
+        # The longest first, so a value that holds another is hidden whole.
+        self._values = sorted({v for v in values if v}, key=len, reverse=True)
+
+    def __call__(self, line: str) -> str:
+        """Replace each secret value in ``line`` with ``***``."""
+        for value in self._values:
+            line = line.replace(value, MASK)
+        return line
 
 
 @cli.command()
@@ -39,8 +46,7 @@ def main(
 ) -> None:
     """Run a bot command and log its output with secrets hidden."""
     store = SecretStore(config_dir() / "secrets.json")
-    # The longest first, so a value that holds another is hidden whole.
-    values = sorted(store.hidden_values(), key=len, reverse=True)
+    redact = Redactor(store.hidden_values())
     log.parent.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen(  # noqa: S603 - The command comes from the app.
         command,
@@ -55,7 +61,7 @@ def main(
     assert process.stdout is not None  # noqa: S101 - stdout is a pipe.
     with log.open("a", encoding="utf-8") as file:
         for line in process.stdout:
-            safe = redact(line, values)
+            safe = redact(line)
             sys.stdout.write(safe)
             sys.stdout.flush()
             file.write(safe)
