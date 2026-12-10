@@ -383,6 +383,12 @@ each bot as the pitchfork daemon `bot-<name>`, through
 `python -m open_crypto_agent.bot_runner`. The runner writes the bot output
 to its log, with every saved secret value replaced by `***`.
 
+Bots run apart from the app. The app does not list them in
+`pitchfork.toml`; it starts each one with `pitchfork run`. So
+`mise run stop` stops the app, but not the bots. They keep running (and
+trading) until you stop them in the app or with the bots API. They do
+not start again on their own after the machine restarts.
+
 In the app, **Bots** at the bottom of the sidebar shows how many bots run.
 It opens a list of all bots with their status and log. There you can stop
 a bot, start it again with its saved command, or remove it from the list.
