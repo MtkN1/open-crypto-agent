@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 
-from open_crypto_agent.agents import MCP_ROLES, check_role
+from open_crypto_agent.agents import check_role
+from open_crypto_agent.bundle import MCP_ROLES
 from open_crypto_agent.errors import AgentError
 from open_crypto_agent.schedules import resolve_schedule
 

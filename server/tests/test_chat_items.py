@@ -3,7 +3,7 @@
 from typing import Any
 
 from omnigent.server.schemas import ServerStreamEvent
-from open_crypto_agent.agents import (
+from open_crypto_agent.chat import (
     ChatMessage,
     KeepAlive,
     MessageDone,

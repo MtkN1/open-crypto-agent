@@ -6,27 +6,12 @@ You can have many agents of each role. Each one runs on one harness and is
 one long chat.
 """
 
-import io
-import json
-import re
-import tarfile
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import httpx  # omnigent-client uses it, so it is always there.
 import httpx2
-from omnigent.server.schemas import (
-    HeartbeatEvent,
-    OutputItemDoneEvent,
-    OutputTextDeltaEvent,
-    ReasoningSummaryTextDeltaEvent,
-    ReasoningTextDeltaEvent,
-    ServerStreamEvent,
-    SessionHeartbeatEvent,
-    SessionStatusEvent,
-    SessionUsageEvent,
-)
 from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
@@ -35,10 +20,22 @@ from omnigent_client import OmnigentError
 # fails if they change.
 from omnigent_client._sessions import Session, SessionListItem
 
+from open_crypto_agent.bundle import (
+    MCP_ROLES,
+    OPERATIONS_FILE,
+    WORKSPACE_FILE,
+    agent_name,
+    bundle_agent,
+)
+from open_crypto_agent.chat import (
+    ChatEvent,
+    ChatMessage,
+    Usage,
+    items_to_messages,
+    stream_event_to_chat_event,
+)
 from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
-from open_crypto_agent.onboarding import ONBOARDING_PREFIX
 from open_crypto_agent.schedules import (
-    SCHEDULED_PREFIX,
     Schedule,
     check_every,
     default_schedule,
@@ -47,7 +44,7 @@ from open_crypto_agent.schedules import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+    from collections.abc import AsyncGenerator, AsyncIterator
     from pathlib import Path
 
     from omnigent_client import OmnigentClient
@@ -57,40 +54,6 @@ ROLES = ("coordinator", "research", "worker")
 
 ROLE_LABEL_KEY = "oca.role"
 HARNESS_LABEL_KEY = "oca.harness"
-WORKSPACE_FILE = "WORKSPACE.md"
-"""The workspace rules in ``agents/``. The app adds them to every role's prompt."""
-
-OPERATIONS_FILE = "OPERATIONS.md"
-"""The rules for secrets, bots, deploys, and backups in ``agents/``.
-
-The app adds them to every role's prompt, after the workspace rules.
-"""
-
-NO_SANDBOX = """
-os_env:
-  type: caller_process
-  sandbox:
-    type: none
-"""
-"""Run agents without the Omnigent sandbox.
-
-Agents have the same rights as the person who runs the app. They need this
-to use tools like ``aws``, ``gcloud``, and ``gh`` with the person's login,
-which live in the home folder that the sandbox hides.
-"""
-
-PROMPT_FILE = "AGENTS.md"
-
-MCP_ROLES = ("coordinator", "research")
-"""The roles that get the app's MCP tools (see ``mcp_tools.py``).
-
-Workers do not create agents, so they do not get them.
-"""
-
-MCP_SERVER_KEY = "open_crypto_agent"
-"""The name of the app's MCP server in an agent's ``config.yaml``."""
-
-type Speaker = Literal["user", "assistant", "error", "tool", "reasoning"]
 
 
 @dataclass(frozen=True)
@@ -143,105 +106,6 @@ class AgentInfo:
 
 
 @dataclass(frozen=True)
-class Usage:
-    """How much of the context window the agent uses, and what it cost."""
-
-    context_tokens: int | None = None
-    context_window: int | None = None
-    cost_usd: float | None = None
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    """One tool call of the agent.
-
-    ``input`` is the arguments as the harness sent them (usually JSON).
-    ``output`` is ``None`` until the tool is done.
-    """
-
-    name: str
-    input: str
-    output: str | None = None
-
-
-@dataclass(frozen=True)
-class ChatMessage:
-    """One item in the chat, in a shape that is easy for the web client.
-
-    ``role`` is ``user``, ``assistant``, or ``error`` for messages,
-    ``reasoning`` for the agent's thinking (in ``text``), and ``tool`` for
-    a tool call (in ``tool``). The id of a tool call is its call id, so its
-    output can find it.
-    """
-
-    id: str
-    role: Speaker
-    text: str
-    created_at: int | None = None
-    tool: ToolCall | None = None
-
-
-@dataclass(frozen=True)
-class TextDelta:
-    """A new piece of the assistant's answer while it is being written."""
-
-    delta: str
-
-
-@dataclass(frozen=True)
-class ReasoningDelta:
-    """A new piece of the agent's thinking while it is being written."""
-
-    delta: str
-
-
-@dataclass(frozen=True)
-class ToolOutput:
-    """A tool call ended. ``call_id`` is the id of its ``tool`` message."""
-
-    call_id: str
-    output: str
-
-
-@dataclass(frozen=True)
-class UsageChanged:
-    """The agent used more of its context window."""
-
-    usage: Usage
-
-
-@dataclass(frozen=True)
-class MessageDone:
-    """A full message was saved in the session."""
-
-    message: ChatMessage
-
-
-@dataclass(frozen=True)
-class StatusChanged:
-    """The session status changed, for example to ``running`` or ``idle``."""
-
-    status: str
-    error: str | None = None
-
-
-@dataclass(frozen=True)
-class KeepAlive:
-    """Nothing happened, but the stream is still alive."""
-
-
-type ChatEvent = (
-    TextDelta
-    | ReasoningDelta
-    | MessageDone
-    | ToolOutput
-    | UsageChanged
-    | StatusChanged
-    | KeepAlive
-)
-
-
-@dataclass(frozen=True)
 class Transports:
     """Where the Omnigent requests go. ``None`` is the network.
 
@@ -263,101 +127,6 @@ def _omnigent_error(
     if status == httpx2.codes.NOT_FOUND and agent_id is not None:
         return NoAgentError(agent_id)
     return AgentError(f"could not {what}: {text}")
-
-
-def agent_name(role: str, harness: str) -> str:
-    """Return the Omnigent agent name for ``role`` on ``harness``.
-
-    Omnigent keeps one harness per agent, and a session follows the latest
-    version of its agent. So each role needs its own agent on each harness.
-    Otherwise, installing the agent for a new harness would move old
-    sessions to it.
-    """
-    return f"{role}-{harness}"
-
-
-def bundle_agent(  # noqa: PLR0913 - keyword-only settings.
-    path: Path,
-    role: str,
-    harness: str,
-    *,
-    rules: Sequence[Path] = (),
-    mcp_url: str | None = None,
-    mcp_version: str | None = None,
-) -> bytes:
-    """Pack the agent directory of ``role`` into a gzipped tarball.
-
-    ``config.yaml`` must be named ``role`` and must not have an
-    ``executor`` block. This renames the agent with :func:`agent_name` and
-    adds an ``executor`` block with the harness, and an ``os_env`` block
-    that turns off the sandbox (see :data:`NO_SANDBOX`).
-
-    The text of each file in ``rules`` that exists goes at the end of
-    ``AGENTS.md``, in order, so every role follows the same rules (the
-    workspace rules, then the operations rules).
-
-    If ``mcp_url`` is set, this adds the app's MCP server at that URL to
-    ``config.yaml``. Then ``config.yaml`` must not have a ``tools`` block.
-    ``mcp_version`` (see :func:`~open_crypto_agent.mcp_tools.tools_version`)
-    goes in the URL as ``?v=<version>``. When the app's tools change, the
-    URL changes too, so Omnigent asks the server for its tools again and
-    gives the new tools to running sessions. With the same URL, Omnigent
-    keeps the tools it found before.
-    """
-    config_path = path / "config.yaml"
-    if not config_path.is_file():
-        msg = f"{path} has no config.yaml"
-        raise AgentError(msg)
-    config = config_path.read_text()
-    _check_config(config_path, config, mcp_url=mcp_url)
-    lines = config.splitlines()
-    if f"name: {role}" not in lines:
-        msg = f"{config_path} must have `name: {role}`"
-        raise AgentError(msg)
-    config = "\n".join(
-        f"name: {agent_name(role, harness)}" if line == f"name: {role}" else line
-        for line in lines
-    )
-    config = (
-        config.rstrip("\n")
-        + f"\n\nexecutor:\n  type: omnigent\n  config:\n    harness: {harness}\n"
-        + NO_SANDBOX
-    )
-    if mcp_url:
-        url = f"{mcp_url}?v={mcp_version}" if mcp_version else mcp_url
-        config += f"\ntools:\n  {MCP_SERVER_KEY}:\n    type: mcp\n    url: {url}\n"
-    prompt_path = path / PROMPT_FILE
-    prompt = prompt_path.read_text() if prompt_path.is_file() else ""
-    for rule in rules:
-        if rule.is_file():
-            prompt = prompt.rstrip("\n") + "\n\n" + rule.read_text()
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        _add_bytes(tar, "config.yaml", config.encode())
-        if prompt:
-            _add_bytes(tar, PROMPT_FILE, prompt.encode())
-        for file in sorted(p for p in path.rglob("*") if p.is_file()):
-            if file not in {config_path, prompt_path}:
-                tar.add(file, arcname=file.relative_to(path).as_posix())
-    return buffer.getvalue()
-
-
-def _check_config(config_path: Path, config: str, *, mcp_url: str | None) -> None:
-    """Raise ``AgentError`` if ``config.yaml`` sets what the app sets."""
-    keys = {line.partition(":")[0] for line in config.splitlines()}
-    for key in ("executor", "os_env"):
-        if key in keys:
-            msg = f"{config_path} must not set {key}; the app sets it"
-            raise AgentError(msg)
-    if mcp_url and "tools" in keys:
-        msg = f"{config_path} must not set tools; the app adds its MCP server"
-        raise AgentError(msg)
-
-
-def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
-    info = tarfile.TarInfo(name)
-    info.size = len(data)
-    tar.addfile(info, io.BytesIO(data))
 
 
 def check_role(role: str) -> None:
@@ -416,216 +185,6 @@ def harness_status(value: object) -> str:
     if isinstance(value, str) and value:
         return value
     return "unavailable"
-
-
-def _content_text(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if not isinstance(content, list):
-        return ""
-    texts = [
-        part["text"]
-        for part in content
-        if isinstance(part, dict) and isinstance(part.get("text"), str)
-    ]
-    return "".join(texts)
-
-
-# Notes Omnigent writes into the chat as user messages, such as
-# "[System: model changed to ...]" or "[Request interrupted by user]".
-_NOTE = re.compile(r"^\[(System: .+|Request interrupted by user[^\]]*)\]$", re.DOTALL)
-
-
-def _is_person_text(data: dict[str, Any], text: str) -> bool:
-    """Tell a message the person wrote from a note Omnigent wrote.
-
-    Messages sent through the API have ``user_authored``. Harnesses that
-    run a native terminal, like ``claude-native``, copy the person's
-    message from the terminal without that flag, so the rest is decided
-    the way the Omnigent web UI does it: hide ``is_meta`` context and
-    Omnigent's own notes, and show everything else.
-    """
-    if text.startswith(ONBOARDING_PREFIX):
-        # The app's first message to a new coordinator. See onboarding.py.
-        return False
-    if data.get("user_authored") is True:
-        return True
-    if data.get("is_meta") is True:
-        return False
-    return _NOTE.match(text.strip()) is None
-
-
-def _arguments_text(arguments: object) -> str:
-    if isinstance(arguments, str):
-        return arguments
-    return json.dumps(arguments, ensure_ascii=False)
-
-
-def _output_text(output: object) -> str:
-    if isinstance(output, str):
-        return output
-    if isinstance(output, list):
-        # Content blocks, like [{"type": "text", "text": "..."}].
-        text = _content_text(output)
-        if text:
-            return text
-    return json.dumps(output, ensure_ascii=False)
-
-
-def _reasoning_text(data: dict[str, Any]) -> str:
-    text = _content_text(data.get("content"))
-    return text or _content_text(data.get("summary"))
-
-
-def _item_data(item: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the fields of an item.
-
-    Saved session items keep them in ``data``. Items on the live stream
-    have them at the top level.
-    """
-    data = item.get("data")
-    if isinstance(data, dict):
-        return data
-    if "type" in item:
-        return item
-    return None
-
-
-def _message(
-    item_id: str, data: dict[str, Any], created: int | None
-) -> ChatMessage | None:
-    role = data.get("role")
-    text = _content_text(data.get("content"))
-    shown = role == "assistant" or (role == "user" and _is_person_text(data, text))
-    if not shown or not text:
-        return None
-    if role == "user" and text.startswith(SCHEDULED_PREFIX):
-        # The steps after the first paragraph are for the agent. They are
-        # long and the same each time, so the chat leaves them out.
-        text = text.split("\n\n", 1)[0]
-    return ChatMessage(id=item_id, role=role, text=text, created_at=created)
-
-
-def _error(item_id: str, data: dict[str, Any], created: int | None) -> ChatMessage:
-    text = str(data.get("message") or data.get("code") or "Unknown error")
-    return ChatMessage(id=item_id, role="error", text=text, created_at=created)
-
-
-def _tool_call(
-    _id: str, data: dict[str, Any], created: int | None
-) -> ChatMessage | None:
-    # The id is the call id, so the output can find the call.
-    call_id = data.get("call_id")
-    name = data.get("name")
-    if not isinstance(call_id, str) or not isinstance(name, str):
-        return None
-    tool = ToolCall(name=name, input=_arguments_text(data.get("arguments", "")))
-    return ChatMessage(id=call_id, role="tool", text="", created_at=created, tool=tool)
-
-
-def _reasoning(
-    item_id: str, data: dict[str, Any], created: int | None
-) -> ChatMessage | None:
-    text = _reasoning_text(data)
-    if not text:
-        return None
-    return ChatMessage(id=item_id, role="reasoning", text=text, created_at=created)
-
-
-_ITEM_TYPES = {
-    "message": _message,
-    "error": _error,
-    "function_call": _tool_call,
-    "reasoning": _reasoning,
-}
-
-
-def item_to_message(item: dict[str, Any]) -> ChatMessage | None:
-    """Turn one Omnigent session item into a chat message.
-
-    Returns ``None`` for items the chat does not show. A tool call comes
-    without its output: see :func:`tool_output` and :func:`items_to_messages`.
-    """
-    convert = _ITEM_TYPES.get(str(item.get("type")))
-    data = _item_data(item)
-    if convert is None or data is None:
-        return None
-    created_at = item.get("created_at")
-    created = created_at if isinstance(created_at, int) else None
-    return convert(str(item.get("id", "")), data, created)
-
-
-def tool_output(item: dict[str, Any]) -> ToolOutput | None:
-    """Return the output in a ``function_call_output`` item, or ``None``."""
-    if item.get("type") != "function_call_output":
-        return None
-    data = _item_data(item)
-    call_id = data.get("call_id") if data else None
-    if data is None or not isinstance(call_id, str):
-        return None
-    return ToolOutput(call_id=call_id, output=_output_text(data.get("output", "")))
-
-
-def items_to_messages(items: Sequence[object]) -> list[ChatMessage]:
-    """Turn saved session items into chat messages, oldest first.
-
-    Each tool output goes into its tool call.
-    """
-    messages: list[ChatMessage] = []
-    calls: dict[str, int] = {}
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        output = tool_output(item)
-        if output is not None:
-            index = calls.get(output.call_id)
-            if index is not None:
-                message = messages[index]
-                if message.tool is not None:
-                    tool = replace(message.tool, output=output.output)
-                    messages[index] = replace(message, tool=tool)
-            continue
-        message = item_to_message(item)
-        if message is None:
-            continue
-        if message.role == "tool":
-            if message.id in calls:
-                # The same call again, for example with a new status.
-                messages[calls[message.id]] = message
-                continue
-            calls[message.id] = len(messages)
-        messages.append(message)
-    return messages
-
-
-def stream_event_to_chat_event(event: ServerStreamEvent) -> ChatEvent | None:  # noqa: PLR0911 - one branch per event.
-    """Turn one Omnigent session stream event into a chat event, or ``None``."""
-    match event:
-        case OutputTextDeltaEvent():
-            return TextDelta(delta=event.delta)
-        case ReasoningTextDeltaEvent() | ReasoningSummaryTextDeltaEvent():
-            return ReasoningDelta(delta=event.delta)
-        case OutputItemDoneEvent():
-            output = tool_output(event.item)
-            if output is not None:
-                return output
-            message = item_to_message(event.item)
-            return MessageDone(message=message) if message is not None else None
-        case SessionUsageEvent():
-            return UsageChanged(
-                usage=Usage(
-                    context_tokens=event.context_tokens,
-                    context_window=event.context_window,
-                    cost_usd=None if event.cost_hidden else event.total_cost_usd,
-                )
-            )
-        case SessionStatusEvent():
-            error = event.error
-            text = (error.message or error.code) if error is not None else None
-            return StatusChanged(status=event.status, error=text)
-        case SessionHeartbeatEvent() | HeartbeatEvent():
-            return KeepAlive()
-    return None
 
 
 PAGE_SIZE = 1000

@@ -9,7 +9,8 @@ onboarding are in ``agents/coordinator/ONBOARDING.md``.
 The steps go in this message, not in the coordinator's prompt. The
 ``claude-native`` harness puts the prompt on the ``claude`` command line
 in tmux, and tmux refuses a command over about 16 KB ("command too
-long"). A message has no such limit. See :data:`MAX_PROMPT_BYTES`.
+long"). A message has no such limit. See
+:data:`~open_crypto_agent.bundle.MAX_PROMPT_BYTES`.
 
 The person's language comes from the web client (``navigator.language``),
 or from the ``Accept-Language`` header of the request.
@@ -23,15 +24,6 @@ if TYPE_CHECKING:
 
 GUIDE_FILE = "ONBOARDING.md"
 """The onboarding steps, in the coordinator's folder ``agents/coordinator/``."""
-
-MAX_PROMPT_BYTES = 12_000
-"""The most a role's prompt may have, with the shared rules.
-
-``claude-native`` passes the prompt on the command line, with other long
-arguments, and tmux takes at most about 16 KB in all. A prompt of about
-14 KB failed to start. Put long text that is needed only once in a
-message instead, as onboarding does.
-"""
 
 POLICY_FILE = "knowledge/policy.md"
 """The person's policy. When it exists, onboarding is done."""

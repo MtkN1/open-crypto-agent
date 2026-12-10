@@ -3,11 +3,11 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-from open_crypto_agent.agents import ROLES, bundle_agent
+from open_crypto_agent.agents import ROLES
 from open_crypto_agent.app import AGENTS_DIR
+from open_crypto_agent.bundle import MAX_PROMPT_BYTES, bundle_agent
 from open_crypto_agent.onboarding import (
     GUIDE_FILE,
-    MAX_PROMPT_BYTES,
     ONBOARDING_PREFIX,
     clean_language,
     language_from_header,

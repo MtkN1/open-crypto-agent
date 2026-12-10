@@ -3,7 +3,8 @@
 from typing import TYPE_CHECKING
 
 import pytest
-from open_crypto_agent.agents import ROLES, Harness, Model, ToolCall, harness_efforts
+from open_crypto_agent.agents import ROLES, Harness, Model, harness_efforts
+from open_crypto_agent.chat import ToolCall
 from open_crypto_agent.errors import AgentError, NoAgentError
 from open_crypto_agent.schedules import Schedule
 from support.omnigent import OmnigentEmulator, connect

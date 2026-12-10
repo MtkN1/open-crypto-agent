@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 from omnigent_client import OmnigentClient
-from open_crypto_agent.agents import Agents, StatusChanged
+from open_crypto_agent.agents import Agents
+from open_crypto_agent.chat import StatusChanged
 from open_crypto_agent.errors import AgentError, NoAgentError
 from support.omnigent import RUNNER_FAILED, OmnigentEmulator, connect
 

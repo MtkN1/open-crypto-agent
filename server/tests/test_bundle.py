@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 from omnigent.spec import parse
-from open_crypto_agent.agents import ROLES, bundle_agent
+from open_crypto_agent.agents import ROLES
+from open_crypto_agent.bundle import bundle_agent
 from open_crypto_agent.errors import AgentError
 from support.omnigent import read_bundle
 

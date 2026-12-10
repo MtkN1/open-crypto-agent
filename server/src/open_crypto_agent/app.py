@@ -15,9 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from omnigent_client import OmnigentClient
 from pydantic import BaseModel, Field
 
-from open_crypto_agent.agents import (
-    AgentInfo,
-    Agents,
+from open_crypto_agent.agents import AgentInfo, Agents, Transports, check_role
+from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
+from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
+from open_crypto_agent.chat import (
     ChatEvent,
     KeepAlive,
     MessageDone,
@@ -25,12 +26,8 @@ from open_crypto_agent.agents import (
     StatusChanged,
     TextDelta,
     ToolOutput,
-    Transports,
     UsageChanged,
-    check_role,
 )
-from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
-from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
 from open_crypto_agent.mcp_tools import (
