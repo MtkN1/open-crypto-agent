@@ -9,6 +9,7 @@ import {
 } from "@/components/agent-dialogs"
 import { CreateAgentDialog } from "@/components/create-agent-dialog"
 import { SecretsDialog } from "@/components/secrets-dialog"
+import { ShortcutsDialog } from "@/components/shortcuts-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import {
   getAgent,
@@ -18,7 +19,11 @@ import {
   type Bot,
   type Role,
 } from "@/lib/api"
+import { matchHotkey } from "@/lib/hotkeys"
+import { ROLES } from "@/lib/roles"
 import { isWorking } from "@/lib/status"
+
+const APP_NAME = "Open Crypto Agent"
 
 /** How often to load the list again, in ms. Agents can create agents. */
 const REFRESH_MS = 10_000
@@ -91,6 +96,7 @@ export function App() {
   const [collapsed, setCollapsed] = useCollapsed()
   // The sidebar sheet on narrow screens.
   const [sheetOpen, setSheetOpen] = React.useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false)
   // How many bots run now, for the sidebar. `undefined` until loaded.
   const [runningBots, setRunningBots] = React.useState<number>()
 
@@ -173,6 +179,61 @@ export function App() {
       active = false
     }
   }, [selectedId])
+
+  // The tab title: the agent name, with a mark while it works ("● ") or
+  // waits for an answer ("(!) "), so other tabs can see it.
+  const selected = agents?.find((a) => a.id === selectedId)
+  React.useEffect(() => {
+    if (!selected) {
+      document.title = APP_NAME
+      return
+    }
+    const mark = isWorking(selected.status)
+      ? "● "
+      : selected.status === "waiting"
+        ? "(!) "
+        : ""
+    document.title = `${mark}${selected.name} · ${APP_NAME}`
+  }, [selected])
+
+  const onHotkey = React.useEffectEvent((event: KeyboardEvent) => {
+    const hit = matchHotkey(event)
+    // The chat screen handles "focusInput", because it has the box.
+    if (!hit || hit.id === "focusInput") return
+    if (hit.id === "shortcuts") {
+      event.preventDefault()
+      setShortcutsOpen((open) => !open)
+      return
+    }
+    // An open dialog or sheet owns the keys.
+    if (document.querySelector("[role=dialog], [role=alertdialog]")) return
+    if (hit.id === "newAgent") {
+      event.preventDefault()
+      if (loadError) return
+      const hasCoordinator = agents?.some((a) => a.role === "coordinator")
+      openCreate(hasCoordinator ? "research" : "coordinator")
+    } else if (hit.id === "goToAgent") {
+      // The same order as the sidebar.
+      const ordered = ROLES.flatMap(
+        (role) => agents?.filter((a) => a.role === role) ?? []
+      )
+      const agent = ordered[hit.index ?? 0]
+      if (!agent) return
+      event.preventDefault()
+      select(agent.id)
+    } else if (hit.id === "toggleSidebar") {
+      event.preventDefault()
+      if (window.matchMedia("(min-width: 768px)").matches)
+        setCollapsed(!collapsed)
+      else setSheetOpen(true)
+    }
+  })
+
+  React.useEffect(() => {
+    const listener = (event: KeyboardEvent) => onHotkey(event)
+    document.addEventListener("keydown", listener)
+    return () => document.removeEventListener("keydown", listener)
+  }, [])
 
   function onCreated(agent: Agent) {
     setAgents((list) => [
@@ -273,6 +334,7 @@ export function App() {
         onRenamed={onChanged}
       />
       <SecretsDialog open={secretsOpen} onOpenChange={setSecretsOpen} />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <BotsDialog
         open={botsOpen}
         onOpenChange={setBotsOpen}

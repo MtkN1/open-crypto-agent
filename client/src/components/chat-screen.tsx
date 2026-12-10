@@ -63,7 +63,9 @@ import {
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
+import { hotkeyLabel, matchHotkey } from "@/lib/hotkeys"
 import { ROLE_INFO } from "@/lib/roles"
+import { isScheduled } from "@/lib/scheduled"
 import { isWorking, statusLabel } from "@/lib/status"
 import { cn } from "@/lib/utils"
 
@@ -259,6 +261,11 @@ export function ChatScreen({
       if (!input || input.disabled) return
       // An open dialog, sheet, or menu owns the keys.
       if (document.querySelector("[role=dialog], [role=alertdialog]")) return
+      if (matchHotkey(event)?.id === "focusInput") {
+        event.preventDefault()
+        input.focus()
+        return
+      }
       const target = event.target instanceof HTMLElement ? event.target : null
       const editable =
         target !== input &&
@@ -331,6 +338,10 @@ export function ChatScreen({
     }
   }
 
+  // What the person sent last, for the Up key in the message box.
+  const lastSent = messages.findLast(
+    (m) => m.role === "user" && !isScheduled(m)
+  )?.text
   const working = isWorking(status)
   const elapsed = useElapsed(working ? workingSince : null)
   const entries = toEntries(messages)
@@ -483,6 +494,7 @@ export function ChatScreen({
           // Keep a draft for each agent, so it is there after a switch.
           draftKey={id ?? undefined}
           inputRef={inputRef}
+          lastSent={lastSent}
           onSend={send}
           onStop={working ? stop : undefined}
           disabled={!ready}
@@ -554,7 +566,7 @@ function SidebarButtons({
           size="icon-sm"
           className="-ml-1.5 hidden md:inline-flex"
           aria-label="Show the sidebar"
-          title="Show the sidebar"
+          title={`Show the sidebar (${hotkeyLabel("toggleSidebar")})`}
           onClick={() => onOpen(true)}
         >
           <PanelLeftOpenIcon />
@@ -897,6 +909,7 @@ function writeDraft(key: string | undefined, text: string) {
 function PromptInput({
   draftKey,
   inputRef,
+  lastSent,
   onSend,
   onStop,
   disabled = false,
@@ -907,6 +920,8 @@ function PromptInput({
   /** Where to keep the unsent text, like the agent id. */
   draftKey?: string
   inputRef?: React.Ref<HTMLTextAreaElement>
+  /** The last message the person sent. The Up key in an empty box brings it back. */
+  lastSent?: string
   onSend: (text: string) => Promise<void>
   /** Set while the agent works. Shows a Stop button. */
   onStop?: () => Promise<void>
@@ -951,6 +966,20 @@ function PromptInput({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (
+              event.key === "ArrowUp" &&
+              text === "" &&
+              lastSent &&
+              !event.nativeEvent.isComposing &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey
+            ) {
+              event.preventDefault()
+              setText(lastSent)
+              return
+            }
             // Enter sends. Shift+Enter adds a new line. Skip while an IME
             // (for example Japanese input) is still composing.
             if (

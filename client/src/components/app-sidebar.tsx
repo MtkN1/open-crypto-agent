@@ -30,6 +30,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import type { Agent, Role } from "@/lib/api"
 import { harnessInfo } from "@/lib/harnesses"
+import { hotkeyLabel } from "@/lib/hotkeys"
 import { ROLE_INFO, ROLES } from "@/lib/roles"
 import { intervalLabel } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
@@ -100,7 +101,7 @@ export function AppSidebar({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Hide the sidebar"
-                title="Hide the sidebar"
+                title={`Hide the sidebar (${hotkeyLabel("toggleSidebar")})`}
                 onClick={onCollapse}
               >
                 <PanelLeftCloseIcon />
@@ -168,6 +169,7 @@ function SidebarBody({
           className="w-full justify-start"
           onClick={() => onCreate(hasCoordinator ? "research" : "coordinator")}
           disabled={failed}
+          title={`New agent (${hotkeyLabel("newAgent")})`}
         >
           <PlusIcon />
           New agent
