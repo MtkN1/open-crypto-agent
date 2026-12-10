@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import APP_URL, REMOTE
 from fastapi.testclient import TestClient
-from open_crypto_agent.bot_runner import redact
 from open_crypto_agent.bots import BotError, Bots, NoBotError
 from support.omnigent import wait_until
 
@@ -129,25 +128,21 @@ def test_bots_through_the_api(
     assert log == "using ***\nusing ***\n"
 
 
-def test_redact() -> None:
-    values = sorted(["abc", "abcdef"], key=len, reverse=True)
-    assert redact("key=abcdef other=abc", values) == "key=*** other=***"
-
-
 def test_runner_hides_secrets_in_the_log(tmp_path: Path, config_dir: Path) -> None:
     from open_crypto_agent.bot_runner import cli  # noqa: PLC0415
     from open_crypto_agent.secrets_store import SecretStore  # noqa: PLC0415
     from typer.testing import CliRunner  # noqa: PLC0415
 
-    SecretStore(config_dir / "secrets.json").set(
-        "key", "exchange", {"api_key": "public-ish", "api_secret": "s3cret"}
-    )
+    store = SecretStore(config_dir / "secrets.json")
+    store.set("key", "exchange", {"api_key": "public-ish", "api_secret": "s3cret"})
+    # One value holds another. The longer one is hidden whole.
+    store.set("other", "exchange", {"api_key": "x", "api_secret": "s3cret-more"})
     log = tmp_path / "bot.log"
-    script = "print('using s3cret now')"
+    script = "print('using s3cret now and s3cret-more')"
     result = CliRunner().invoke(
         cli,
         ["--log", str(log), "--cwd", str(tmp_path), "--", sys.executable, "-c", script],
     )
     assert result.exit_code == 0, result.output
-    assert log.read_text() == "using *** now\n"
+    assert log.read_text() == "using *** now and ***\n"
     assert "s3cret" not in result.output

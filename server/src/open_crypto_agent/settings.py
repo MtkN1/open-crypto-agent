@@ -5,6 +5,15 @@ from pathlib import Path
 
 CONFIG_DIR_ENV = "OPEN_CRYPTO_AGENT_CONFIG_DIR"
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+"""The repository folder, with ``agents/``, ``client/``, and ``pitchfork.toml``."""
+
+DEFAULT_HOST = "127.0.0.1"
+"""The address the app listens on, unless the person picks another."""
+
+DEFAULT_PORT = 8000
+"""The port of the app."""
+
 
 def config_dir() -> Path:
     """Return the folder for the app's own files, like the secrets.

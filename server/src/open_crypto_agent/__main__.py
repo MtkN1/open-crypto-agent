@@ -5,11 +5,10 @@ from typing import Annotated
 import typer
 import uvicorn
 
-from open_crypto_agent.app import CLIENT_DIST, DEFAULT_PORT, AppConfig, create_app
+from open_crypto_agent.app import CLIENT_DIST, AppConfig, create_app
 from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS
+from open_crypto_agent.settings import DEFAULT_HOST, DEFAULT_PORT
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
-
-DEFAULT_HOST = "127.0.0.1"
 
 cli = typer.Typer(add_completion=False)
 

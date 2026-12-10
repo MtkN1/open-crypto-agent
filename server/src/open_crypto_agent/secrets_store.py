@@ -168,8 +168,16 @@ def _parse(item: object) -> _Secret | None:
         venue=str(item.get("venue", "")),
         note=str(item.get("note", "")),
         values={str(k): str(v) for k, v in values.items()},
-        updated_at=int(item.get("updated_at", 0)),
+        updated_at=_int(item.get("updated_at")),
     )
+
+
+def _int(value: object) -> int:
+    """Return ``value`` as a whole number, or ``0`` (for a file edited by hand)."""
+    try:
+        return int(value)  # ty: ignore[invalid-argument-type]
+    except TypeError, ValueError:
+        return 0
 
 
 class SecretStore:

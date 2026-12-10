@@ -4,6 +4,8 @@ import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from open_crypto_agent.backup import BackupError, git
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -39,15 +41,14 @@ def find_tools() -> list[Tool]:
 
 
 def git_remote(workspace: Path) -> str | None:
-    """Return the URL of the ``origin`` remote of the workspace, if any."""
-    config = workspace / ".git" / "config"
-    if not config.is_file():
+    """Return the URL of the ``origin`` remote of the workspace, if any.
+
+    Git answers, so ``include``, ``insteadOf``, and worktrees work too.
+    """
+    try:
+        result = git(workspace, "remote", "get-url", "origin")
+    except BackupError, OSError:
+        # No git, or no workspace folder.
         return None
-    in_origin = False
-    for raw in config.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            in_origin = line == '[remote "origin"]'
-        elif in_origin and line.startswith("url"):
-            return line.partition("=")[2].strip()
-    return None
+    url = result.stdout.strip()
+    return url if result.returncode == 0 and url else None

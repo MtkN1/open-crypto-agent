@@ -5,7 +5,6 @@ import logging
 import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
@@ -31,16 +30,15 @@ from open_crypto_agent.secrets_store import (
     SecretError,
     SecretStore,
 )
-from open_crypto_agent.settings import config_dir
+from open_crypto_agent.settings import DEFAULT_PORT, REPO_ROOT, config_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
+    from pathlib import Path
 
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 DEFAULT_OMNIGENT_URL = "http://127.0.0.1:6767"
-DEFAULT_PORT = 8000
-REPO_ROOT = Path(__file__).resolve().parents[3]
 AGENTS_DIR = REPO_ROOT / "agents"
 CLIENT_DIST = REPO_ROOT / "client" / "dist"
 BACKUP_INTERVAL = 30 * 60

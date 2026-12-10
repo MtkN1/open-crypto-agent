@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import APP_URL, REMOTE
 from fastapi.testclient import TestClient
+from open_crypto_agent.backup import ensure_repo, git
+from open_crypto_agent.environment import git_remote
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -133,3 +135,22 @@ def test_backup_stops_when_a_saved_secret_is_in_the_workspace(
     assert body["committed"] is False
     assert body["message"].startswith("Stopped: a saved secret value")
     assert client.get("/api/environment").json()["last_backup"] == body
+
+
+def test_environment_shows_the_git_remote(client: TestClient, workspace: Path) -> None:
+    url = "/srv/git/workspace.git"
+    git(workspace, "remote", "add", "origin", url)
+    assert client.get("/api/environment").json()["git_remote"] == url
+
+
+def test_git_remote_follows_insteadof(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    ensure_repo(repo)
+    git(repo, "config", "url.https://example.com/.insteadOf", "ex:")
+    git(repo, "remote", "add", "origin", "ex:someone/workspace.git")
+    assert git_remote(repo) == "https://example.com/someone/workspace.git"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert git_remote(plain) is None
+    assert git_remote(tmp_path / "missing") is None

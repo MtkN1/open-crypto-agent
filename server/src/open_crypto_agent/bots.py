@@ -11,13 +11,16 @@ import shutil
 import subprocess
 import sys
 from collections import deque
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from open_crypto_agent.secrets_store import NAME_PATTERN
+from open_crypto_agent.settings import REPO_ROOT
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 DAEMON_PREFIX = "bot-"
-REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class BotError(Exception):
@@ -171,9 +174,11 @@ class Bots:
 
     def stop(self, name: str) -> BotInfo:
         """Stop a bot. It stays in the list, so you can start it again."""
-        info = self.get(name)
+        entry = self._load().get(name)
+        if entry is None:
+            raise NoBotError(name)
         self._run("stop", DAEMON_PREFIX + name)
-        return replace(info, status=self._status(name))
+        return self._info(name, entry)
 
     def delete(self, name: str) -> None:
         """Stop a bot and remove it from the list. Its log stays."""
