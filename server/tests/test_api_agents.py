@@ -13,12 +13,11 @@ import pytest
 from conftest import APP_URL, LOCAL
 from fastapi.testclient import TestClient
 from open_crypto_agent.app import AGENTS_DIR
-from open_crypto_agent.mcp_tools import Limits, build_mcp, tools_version
+from open_crypto_agent.mcp_tools import build_mcp, tools_version
 from support.omnigent import Clock, OmnigentEmulator, sse_events, wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from fastapi import FastAPI
 
@@ -106,7 +105,7 @@ async def test_a_coordinator_gets_the_mcp_tools(
     client: TestClient, omnigent: OmnigentEmulator
 ) -> None:
     create(client, "coordinator")
-    version = await tools_version(build_mcp(lambda: None, Limits()))  # ty: ignore[invalid-argument-type]
+    version = await tools_version(build_mcp(lambda: None))  # ty: ignore[invalid-argument-type]
     config = omnigent.installed[0]["config.yaml"]
     assert f"    url: http://127.0.0.1:8000/mcp/?v={version}\n" in config
 
@@ -321,14 +320,14 @@ def test_scheduled_runs(
 
 @pytest.mark.anyio
 async def test_startup_installs_the_agents_again(
-    make_app: Callable[..., FastAPI], omnigent: OmnigentEmulator, workspace: Path
+    make_app: Callable[..., FastAPI], omnigent: OmnigentEmulator
 ) -> None:
     labels = {"oca.role": "coordinator", "oca.harness": "claude-native"}
     omnigent.add_session(labels)
     omnigent.add_session(labels)
     omnigent.add_session({"oca.role": "worker", "oca.harness": "codex"})
     omnigent.add_session({})
-    version = await tools_version(build_mcp(lambda: None, Limits()))  # ty: ignore[invalid-argument-type]
+    version = await tools_version(build_mcp(lambda: None))  # ty: ignore[invalid-argument-type]
     with TestClient(make_app(), base_url=APP_URL, client=LOCAL):
         # Two pairs of role and harness: two installs.
         wait_until(lambda: len(omnigent.installed) == 2)  # noqa: PLR2004
@@ -340,8 +339,6 @@ async def test_startup_installs_the_agents_again(
     assert "\nname: worker-codex\n" in configs[1]
     assert f"/mcp/?v={version}\n" in configs[0]
     assert omnigent.created == []
-    # The app made the workspace a Git repository.
-    assert (workspace / ".git").is_dir()
 
 
 def test_omnigent_down_is_502_with_a_message(

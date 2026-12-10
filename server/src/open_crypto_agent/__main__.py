@@ -6,7 +6,6 @@ import typer
 import uvicorn
 
 from open_crypto_agent.app import CLIENT_DIST, AppConfig, create_app
-from open_crypto_agent.mcp_tools import DEFAULT_MAX_WORKERS
 from open_crypto_agent.settings import DEFAULT_HOST, DEFAULT_PORT
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 
@@ -28,13 +27,6 @@ def main(
         ),
     ] = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
-    max_workers: Annotated[
-        int,
-        typer.Option(
-            help="The most workers agents can create. A person can still "
-            "create more in the app."
-        ),
-    ] = DEFAULT_MAX_WORKERS,
 ) -> None:
     """Run the Open Crypto Agent app.
 
@@ -55,7 +47,6 @@ def main(
     config = AppConfig(
         workspace=folder,
         port=port,
-        max_workers=max_workers,
         client_dist=CLIENT_DIST if built else None,
     )
     uvicorn.run(create_app(config), host=host, port=port)

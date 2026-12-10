@@ -32,8 +32,7 @@ need to ask the person first.
    `You own knowledge/ideas/funding-rate-carry.md.`
 3. Write the worker's name as the owner in the idea file.
 
-If `create_agent` says there are too many workers, leave the idea as a
-`seed` and go on. `list_agents` and `read_agent` show the workers and how
+`list_agents` and `read_agent` show the workers and how
 they are doing.
 
 ## Scheduled runs

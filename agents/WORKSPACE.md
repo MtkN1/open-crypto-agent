@@ -120,8 +120,7 @@ the workspace.
   `knowledge/ideas/`.
 - **Research** looks for trading ideas, writes them to `knowledge/ideas/`,
   and writes findings to `knowledge/`. It can create a worker for a good
-  idea without asking the person first. The number of workers has a limit.
-  When the limit is reached, leave the idea as a `seed`.
+  idea without asking the person first.
 - **A worker** owns one idea and one strategy folder. It tests the idea,
   builds the strategy, and improves it in a loop. Research reviews the
   results, because a worker does not grade itself.

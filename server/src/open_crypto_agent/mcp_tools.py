@@ -7,7 +7,6 @@ coordinator and research agents when it installs them (see
 
 import hashlib
 import json
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
@@ -22,26 +21,13 @@ if TYPE_CHECKING:
 
     from open_crypto_agent.agents import AgentInfo, Agents
 
-__all__ = ["MCP_ROLES", "Limits", "build_mcp", "mcp_url", "tools_version"]
+__all__ = ["MCP_ROLES", "build_mcp", "mcp_url", "tools_version"]
 
 SERVER_NAME = "open-crypto-agent"
-DEFAULT_MAX_WORKERS = 5
 READ_LIMIT = 50
 
 # The order to pick a harness in when the caller does not name one.
 PREFERRED_HARNESSES = ("claude-native", "codex-native")
-
-
-@dataclass(frozen=True)
-class Limits:
-    """Limits on what agents can do through the tools.
-
-    ``max_workers`` is the most workers there can be. It counts every
-    worker, also the ones a person created. A person can still create more
-    in the app.
-    """
-
-    max_workers: int = DEFAULT_MAX_WORKERS
 
 
 def mcp_url(port: int) -> str:
@@ -90,23 +76,15 @@ async def pick_harness(agents: Agents) -> str:
     return ready[0]
 
 
-async def check_can_create(agents: Agents, role: str, limits: Limits) -> None:
+def check_can_create(role: str) -> None:
     """Raise :class:`AgentError` if an agent may not create an agent of ``role``.
 
-    Only a person creates coordinators, and the number of workers has a limit.
+    Only a person creates coordinators.
     """
     check_role(role)
     if role == "coordinator":
         msg = "agents cannot create coordinators; only a person can"
         raise AgentError(msg)
-    if role == "worker":
-        workers = await agents.list_all("worker")
-        if len(workers) >= limits.max_workers:
-            msg = (
-                f"there are already {len(workers)} workers, the limit is "
-                f"{limits.max_workers}. Leave the idea as a seed for now."
-            )
-            raise AgentError(msg)
 
 
 async def send_first_message(agents: Agents, agent_id: str, text: str) -> str:
@@ -122,7 +100,7 @@ async def send_first_message(agents: Agents, agent_id: str, text: str) -> str:
     return "sent"
 
 
-def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
+def build_mcp(get_agents: Callable[[], Agents]) -> FastMCP:
     """Build the MCP server.
 
     ``get_agents`` returns the agents when a tool runs, so the server can be
@@ -187,12 +165,9 @@ def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
 
         If the first message cannot be sent, the agent is still created and
         the result says so. Send the message again with send_to_agent.
-
-        There is a limit on the number of workers. When it is reached, this
-        fails: leave the idea as a seed and try again later.
         """
         agents = get_agents()
-        await check_can_create(agents, role, limits)
+        check_can_create(role)
         chosen = harness or await pick_harness(agents)
         schedule = resolve_schedule(role, enabled=scheduled, every=every_minutes)
         created = await agents.create(
