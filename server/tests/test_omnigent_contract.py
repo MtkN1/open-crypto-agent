@@ -171,13 +171,15 @@ async def test_install_twice_gives_the_same_agent(connector: Connector) -> None:
 async def test_list_shows_only_our_sessions(connector: Connector) -> None:
     async with connector() as (agents, client):
         ours = await new_session(agents, client, WORKER | {"oca.schedule": "on"})
-        await new_session(agents, client, {})
-        listed = await agents.list_all()
-        assert [a.id for a in listed] == [ours]
-        assert listed[0].role == "worker"
-        assert listed[0].harness == "claude-native"
-        assert listed[0].schedule.enabled
-        assert listed[0].status == "idle"
+        foreign = await new_session(agents, client, {})
+        listed = {a.id: a for a in await agents.list_all()}
+    # The real server is shared by the tests, so it may list their agents too.
+    assert foreign not in listed
+    agent = listed[ours]
+    assert agent.role == "worker"
+    assert agent.harness == "claude-native"
+    assert agent.schedule.enabled
+    assert agent.status == "idle"
 
 
 async def test_change_and_delete(connector: Connector) -> None:
