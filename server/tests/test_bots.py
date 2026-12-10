@@ -84,6 +84,7 @@ def test_folder_must_be_in_the_workspace(tmp_path: Path) -> None:
         bots.start("Bad Name", "strategies/carry", ["true"])
 
 
+@pytest.mark.usefixtures("pitchfork")
 def test_logs(tmp_path: Path) -> None:
     bots = make_bots(tmp_path)
     bots._save({"carry": {"folder": "strategies/carry", "command": ["true"]}})  # noqa: SLF001
