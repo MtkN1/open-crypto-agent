@@ -1,7 +1,8 @@
 """Turning Omnigent items and stream events into chat messages and events."""
 
-from types import SimpleNamespace
+from typing import Any
 
+from omnigent.server.schemas import ServerStreamEvent
 from open_crypto_agent.agents import (
     ChatMessage,
     KeepAlive,
@@ -17,6 +18,7 @@ from open_crypto_agent.agents import (
     items_to_messages,
     stream_event_to_chat_event,
 )
+from pydantic import TypeAdapter
 
 
 def test_user_and_assistant_messages() -> None:
@@ -103,34 +105,42 @@ def test_scheduled_run_shows_only_its_first_paragraph() -> None:
     assert message.text == "One.\n\nTwo."
 
 
+_EVENTS: TypeAdapter[ServerStreamEvent] = TypeAdapter(ServerStreamEvent)
+
+
+def chat_event(raw: dict[str, Any]) -> object:
+    """Parse a stream event the way omnigent-client does, then convert it."""
+    return stream_event_to_chat_event(_EVENTS.validate_python(raw))
+
+
 def test_stream_events() -> None:
-    delta = SimpleNamespace(type="response.output_text.delta", delta="He")
-    assert stream_event_to_chat_event(delta) == TextDelta(delta="He")
-
-    item = {
-        "id": "i",
-        "type": "message",
-        "data": {"role": "assistant", "content": "ok"},
+    assert chat_event({"type": "response.output_text.delta", "delta": "He"}) == (
+        TextDelta(delta="He")
+    )
+    item = {"id": "i", "type": "message", "role": "assistant", "content": "ok"}
+    assert chat_event({"type": "response.output_item.done", "item": item}) == (
+        MessageDone(ChatMessage(id="i", role="assistant", text="ok"))
+    )
+    # As a real Omnigent server sends it when the runner cannot start.
+    failed = {
+        "type": "session.status",
+        "conversation_id": "c1",
+        "status": "failed",
+        "error": {"code": "runner_failed_to_start", "message": "Not available"},
     }
-    done = SimpleNamespace(type="response.output_item.done", item=item)
-    assert stream_event_to_chat_event(done) == MessageDone(
-        ChatMessage(id="i", role="assistant", text="ok")
-    )
-
-    error = SimpleNamespace(code="auth", message="Not logged in")
-    failed = SimpleNamespace(type="session.status", status="failed", error=error)
-    assert stream_event_to_chat_event(failed) == StatusChanged(
-        "failed", "Not logged in"
-    )
-
-    idle = SimpleNamespace(type="session.status", status="idle", error=None)
-    assert stream_event_to_chat_event(idle) == StatusChanged(status="idle")
-
-    beat = SimpleNamespace(type="session.heartbeat")
-    assert stream_event_to_chat_event(beat) == KeepAlive()
-
-    presence = SimpleNamespace(type="session.presence")
-    assert stream_event_to_chat_event(presence) is None
+    assert chat_event(failed) == StatusChanged("failed", "Not available")
+    idle = {"type": "session.status", "conversation_id": "c1", "status": "idle"}
+    assert chat_event(idle) == StatusChanged(status="idle")
+    assert chat_event({"type": "session.heartbeat"}) == KeepAlive()
+    assert chat_event({"type": "response.heartbeat"}) == KeepAlive()
+    presence = {"type": "session.presence", "conversation_id": "c1", "viewers": []}
+    assert chat_event(presence) is None
+    error = {
+        "type": "response.error",
+        "source": "execution",
+        "error": {"code": "runner_failed_to_start", "message": "Not available"},
+    }
+    assert chat_event(error) is None
 
 
 def test_stream_tool_calls_thinking_and_usage() -> None:
@@ -143,13 +153,14 @@ def test_stream_tool_calls_thinking_and_usage() -> None:
         "arguments": '{"command": "ls"}',
         "call_id": "toolu_1",
     }
-    done = SimpleNamespace(type="response.output_item.done", item=call)
-    assert stream_event_to_chat_event(done) == MessageDone(
-        ChatMessage(
-            id="toolu_1",
-            role="tool",
-            text="",
-            tool=ToolCall(name="sys_os_shell", input='{"command": "ls"}'),
+    assert chat_event({"type": "response.output_item.done", "item": call}) == (
+        MessageDone(
+            ChatMessage(
+                id="toolu_1",
+                role="tool",
+                text="",
+                tool=ToolCall(name="sys_os_shell", input='{"command": "ls"}'),
+            )
         )
     )
     output = {
@@ -158,20 +169,23 @@ def test_stream_tool_calls_thinking_and_usage() -> None:
         "call_id": "toolu_1",
         "output": "a.md",
     }
-    ended = SimpleNamespace(type="response.output_item.done", item=output)
-    assert stream_event_to_chat_event(ended) == ToolOutput("toolu_1", "a.md")
-
-    think = SimpleNamespace(type="response.reasoning_text.delta", delta="Hmm")
-    assert stream_event_to_chat_event(think) == ReasoningDelta("Hmm")
-
-    usage = SimpleNamespace(
-        type="session.usage",
-        context_tokens=10,
-        context_window=100,
-        total_cost_usd=0.5,
-        cost_hidden=None,
+    assert chat_event({"type": "response.output_item.done", "item": output}) == (
+        ToolOutput("toolu_1", "a.md")
     )
-    assert stream_event_to_chat_event(usage) == UsageChanged(Usage(10, 100, 0.5))
+    think = {"type": "response.reasoning_text.delta", "delta": "Hmm"}
+    assert chat_event(think) == ReasoningDelta("Hmm")
+    summary = {"type": "response.reasoning_summary_text.delta", "delta": "So"}
+    assert chat_event(summary) == ReasoningDelta("So")
+    usage = {
+        "type": "session.usage",
+        "conversation_id": "c1",
+        "context_tokens": 10,
+        "context_window": 100,
+        "total_cost_usd": 0.5,
+    }
+    assert chat_event(usage) == UsageChanged(Usage(10, 100, 0.5))
+    hidden = usage | {"cost_hidden": True}
+    assert chat_event(hidden) == UsageChanged(Usage(10, 100, None))
 
 
 def test_items_to_messages_puts_outputs_in_calls() -> None:

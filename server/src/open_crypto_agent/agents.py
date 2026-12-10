@@ -14,6 +14,17 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
+from omnigent.server.schemas import (
+    HeartbeatEvent,
+    OutputItemDoneEvent,
+    OutputTextDeltaEvent,
+    ReasoningSummaryTextDeltaEvent,
+    ReasoningTextDeltaEvent,
+    ServerStreamEvent,
+    SessionHeartbeatEvent,
+    SessionStatusEvent,
+    SessionUsageEvent,
+)
 from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
@@ -642,50 +653,33 @@ def items_to_messages(items: Sequence[object]) -> list[ChatMessage]:
     return messages
 
 
-def _usage(event: Any) -> Usage:  # noqa: ANN401 - Omnigent event.
-    cost = getattr(event, "total_cost_usd", None)
-    return Usage(
-        context_tokens=getattr(event, "context_tokens", None),
-        context_window=getattr(event, "context_window", None),
-        cost_usd=None if getattr(event, "cost_hidden", None) else cost,
-    )
-
-
-def _error_text(error: object) -> str | None:
-    if error is None:
-        return None
-    if isinstance(error, dict):
-        text = error.get("message") or error.get("code")
-    else:
-        text = getattr(error, "message", None) or getattr(error, "code", None)
-    return str(text or error)
-
-
-def stream_event_to_chat_event(event: Any) -> ChatEvent | None:  # noqa: ANN401, PLR0911 - Omnigent event union; one branch per event.
+def stream_event_to_chat_event(event: ServerStreamEvent) -> ChatEvent | None:  # noqa: PLR0911 - one branch per event.
     """Turn one Omnigent session stream event into a chat event, or ``None``."""
-    kind = getattr(event, "type", None)
-    if kind == "response.output_text.delta":
-        return TextDelta(delta=event.delta)
-    if kind in {
-        "response.reasoning_text.delta",
-        "response.reasoning_summary_text.delta",
-    }:
-        return ReasoningDelta(delta=event.delta)
-    if kind == "response.output_item.done":
-        item = event.item
-        if not isinstance(item, dict):
-            return None
-        output = tool_output(item)
-        if output is not None:
-            return output
-        message = item_to_message(item)
-        return MessageDone(message=message) if message is not None else None
-    if kind == "session.usage":
-        return UsageChanged(usage=_usage(event))
-    if kind == "session.status":
-        return StatusChanged(status=event.status, error=_error_text(event.error))
-    if kind in {"session.heartbeat", "heartbeat"}:
-        return KeepAlive()
+    match event:
+        case OutputTextDeltaEvent():
+            return TextDelta(delta=event.delta)
+        case ReasoningTextDeltaEvent() | ReasoningSummaryTextDeltaEvent():
+            return ReasoningDelta(delta=event.delta)
+        case OutputItemDoneEvent():
+            output = tool_output(event.item)
+            if output is not None:
+                return output
+            message = item_to_message(event.item)
+            return MessageDone(message=message) if message is not None else None
+        case SessionUsageEvent():
+            return UsageChanged(
+                usage=Usage(
+                    context_tokens=event.context_tokens,
+                    context_window=event.context_window,
+                    cost_usd=None if event.cost_hidden else event.total_cost_usd,
+                )
+            )
+        case SessionStatusEvent():
+            error = event.error
+            text = (error.message or error.code) if error is not None else None
+            return StatusChanged(status=event.status, error=text)
+        case SessionHeartbeatEvent() | HeartbeatEvent():
+            return KeepAlive()
     return None
 
 
