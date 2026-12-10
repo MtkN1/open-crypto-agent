@@ -30,6 +30,11 @@ from omnigent.server.schemas import (
 from omnigent.util.reasoning_effort import EFFORT_ORDER, efforts_for_harness
 from omnigent_client import OmnigentError
 
+# The session rows that SessionsNamespace returns. omnigent-client does not
+# export them by name. The version is pinned, and test_omnigent_contract.py
+# fails if they change.
+from omnigent_client._sessions import Session, SessionListItem
+
 from open_crypto_agent.onboarding import ONBOARDING_PREFIX
 
 if TYPE_CHECKING:
@@ -709,6 +714,40 @@ def stream_event_to_chat_event(event: ServerStreamEvent) -> ChatEvent | None:  #
     return None
 
 
+PAGE_SIZE = 1000
+"""Sessions per page when the app lists them. Omnigent takes at most 1000."""
+
+
+def _agent_info(session: Session | SessionListItem) -> AgentInfo:
+    """Return the agent of one of our sessions.
+
+    Only one ``Session`` has the model and the usage. The list does not.
+    """
+    role = session.labels[ROLE_LABEL_KEY]
+    if isinstance(session, Session):
+        harness = session.labels.get(HARNESS_LABEL_KEY) or session.harness
+        model = session.model_override or session.llm_model
+        usage = Usage(
+            context_tokens=session.last_total_tokens,
+            context_window=session.context_window,
+            cost_usd=session.total_cost_usd,
+        )
+    else:
+        harness, model, usage = session.labels.get(HARNESS_LABEL_KEY), None, None
+    return AgentInfo(
+        id=session.id,
+        role=role,
+        name=session.title or default_name(role),
+        harness=harness,
+        model=model,
+        status=session.status,
+        created_at=session.created_at,
+        effort=session.reasoning_effort,
+        schedule=schedule_from_labels(session.labels),
+        usage=usage,
+    )
+
+
 class Agents:
     """The agents of this app, on an Omnigent server.
 
@@ -797,12 +836,15 @@ class Agents:
         The list is the harnesses of the server's built-in agents, which
         is what the web UI shows when you start a new session.
         """
+        return await self._harnesses(await self._host())
+
+    async def _harnesses(self, host: dict[str, Any]) -> list[Harness]:
         catalog = await self._get_json("/v1/agents", "list the harnesses")
         agents = catalog.get("data") or []
         names = sorted(
             {a["harness"] for a in agents if a.get("builtin") and a.get("harness")}
         )
-        readiness = (await self._host()).get("configured_harnesses") or {}
+        readiness = host.get("configured_harnesses") or {}
         labels = await self._harness_labels()
         return [
             Harness(
@@ -853,50 +895,37 @@ class Agents:
 
         The list does not know the model. :meth:`get` returns it.
         """
-        async with self._calling("list the agents"):
-            sessions = await self._client.sessions.list(limit=1000)
+        sessions: list[SessionListItem] = []
+        after = None
+        while True:
+            # Omnigent lists every session on this machine, also the ones
+            # made in its own web UI, so there may be more than one page.
+            async with self._calling("list the agents"):
+                page = await self._client.sessions.list(limit=PAGE_SIZE, after=after)
+            sessions += page
+            if len(page) < PAGE_SIZE:
+                break
+            after = page[-1].id
         return [
-            AgentInfo(
-                id=item.id,
-                role=item_role,
-                name=item.title or default_name(item_role),
-                harness=item.labels.get(HARNESS_LABEL_KEY),
-                model=None,
-                status=item.status,
-                created_at=item.created_at,
-                effort=item.reasoning_effort,
-                schedule=schedule_from_labels(item.labels),
-            )
+            _agent_info(item)
             for item in sessions
-            if (item_role := item.labels.get(ROLE_LABEL_KEY)) in ROLES
-            and (role is None or item_role == role)
+            if item.labels.get(ROLE_LABEL_KEY) in ROLES
+            and (role is None or item.labels[ROLE_LABEL_KEY] == role)
             and not item.archived
         ]
 
-    async def get(self, agent_id: str) -> AgentInfo:
-        """Return one agent, with its model."""
+    async def _owned(self, agent_id: str, *, items: bool = False) -> Session:
+        """Return the session of one of our agents, maybe with its items."""
         async with self._calling("read the agent", agent_id):
-            session = await self._client.sessions.get(agent_id, include_items=False)
-        role = session.labels.get(ROLE_LABEL_KEY)
-        if role not in ROLES:
+            session = await self._client.sessions.get(agent_id, include_items=items)
+        if session.labels.get(ROLE_LABEL_KEY) not in ROLES:
             # Another Omnigent session, not one of ours.
             raise NoAgentError(agent_id)
-        return AgentInfo(
-            id=session.id,
-            role=role,
-            name=session.title or default_name(role),
-            harness=session.harness,
-            model=session.model_override or session.llm_model,
-            status=session.status,
-            created_at=session.created_at,
-            effort=session.reasoning_effort,
-            schedule=schedule_from_labels(session.labels),
-            usage=Usage(
-                context_tokens=session.last_total_tokens,
-                context_window=session.context_window,
-                cost_usd=session.total_cost_usd,
-            ),
-        )
+        return session
+
+    async def get(self, agent_id: str) -> AgentInfo:
+        """Return one agent, with its model."""
+        return _agent_info(await self._owned(agent_id))
 
     async def create(  # noqa: PLR0913 - optional choices.
         self,
@@ -917,13 +946,13 @@ class Agents:
         check_role(role)
         schedule = schedule or default_schedule(role)
         check_every(schedule.every)
-        known = {h.id for h in await self.harnesses()}
+        host = await self._host()
+        known = {h.id for h in await self._harnesses(host)}
         if harness not in known:
             msg = f"unknown harness {harness!r}"
             raise AgentError(msg)
         _check_effort(harness, effort)
         omnigent_agent_id = await self.install(role, harness)
-        host_id = (await self._host())["host_id"]
         async with self._calling("create the agent"):
             session = await self._client.sessions.create_from_agent_id(
                 omnigent_agent_id,
@@ -934,14 +963,14 @@ class Agents:
                     **schedule_labels(schedule),
                 },
                 workspace=self._workspace,
-                host_id=host_id,
+                host_id=host["host_id"],
                 # Set before the harness starts, so a native terminal like
                 # claude-native starts with `--effort <effort>`.
                 reasoning_effort=effort,
             )
         if model:
-            return await self.set_model(session.id, model)
-        return await self.get(session.id)
+            session = await self._set_model(session.id, model)
+        return _agent_info(session)
 
     async def install(self, role: str, harness: str) -> str:
         """Install the Omnigent agent for ``role`` on ``harness``. Return its id.
@@ -994,25 +1023,28 @@ class Agents:
 
     async def rename(self, agent_id: str, name: str) -> AgentInfo:
         """Rename an agent."""
-        await self.get(agent_id)
+        await self._owned(agent_id)
         what = "rename the agent"
         async with self._calling(what, agent_id):
             response = await self._http.patch(
                 f"/v1/sessions/{agent_id}", json={"title": name}
             )
         self._check(response, what, agent_id)
-        return await self.get(agent_id)
+        # Omnigent answers with the changed session.
+        return _agent_info(Session.from_dict(response.json()))
 
     async def set_model(self, agent_id: str, model: str | None) -> AgentInfo:
         """Change the model. ``None`` goes back to the harness default."""
-        await self.get(agent_id)
+        await self._owned(agent_id)
+        return _agent_info(await self._set_model(agent_id, model))
+
+    async def _set_model(self, agent_id: str, model: str | None) -> Session:
         async with self._calling("change the model", agent_id):
             # silent: do not add a "[System: model changed]" message to the
             # chat, which would also start a new turn.
-            await self._client.sessions.set_model_override(
+            return await self._client.sessions.set_model_override(
                 agent_id, model_override=model, silent=True
             )
-        return await self.get(agent_id)
 
     async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo:
         """Change the reasoning effort. ``None`` goes back to the default.
@@ -1025,10 +1057,10 @@ class Agents:
         if info.harness is not None:
             _check_effort(info.harness, effort)
         async with self._calling("change the effort", agent_id):
-            await self._client.sessions.set_reasoning_effort(
+            session = await self._client.sessions.set_reasoning_effort(
                 agent_id, reasoning_effort=effort
             )
-        return await self.get(agent_id)
+        return _agent_info(session)
 
     async def set_schedule(
         self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
@@ -1044,25 +1076,25 @@ class Agents:
         )
         check_every(schedule.every)
         async with self._calling("change the schedule", agent_id):
-            await self._client.sessions.set_labels(agent_id, schedule_labels(schedule))
-        return await self.get(agent_id)
+            session = await self._client.sessions.set_labels(
+                agent_id, schedule_labels(schedule)
+            )
+        return _agent_info(session)
 
     async def delete(self, agent_id: str) -> None:
         """Delete an agent and its chat for good."""
-        await self.get(agent_id)
+        await self._owned(agent_id)
         async with self._calling("delete the agent", agent_id):
             await self._client.sessions.delete(agent_id)
 
     async def messages(self, agent_id: str) -> list[ChatMessage]:
         """Return the chat history, oldest first."""
-        await self.get(agent_id)
-        async with self._calling("read the chat", agent_id):
-            session = await self._client.sessions.get(agent_id)
+        session = await self._owned(agent_id, items=True)
         return items_to_messages(session.items)
 
     async def send(self, agent_id: str, text: str) -> str:
         """Send a user message. Returns the new item id."""
-        await self.get(agent_id)
+        await self._owned(agent_id)
         event = {
             "type": "message",
             "data": {"role": "user", "content": [{"type": "input_text", "text": text}]},
@@ -1073,7 +1105,7 @@ class Agents:
 
     async def interrupt(self, agent_id: str) -> None:
         """Stop the turn that is going on, if there is one."""
-        await self.get(agent_id)
+        await self._owned(agent_id)
         async with self._calling("stop the agent", agent_id):
             await self._client.sessions.interrupt(agent_id)
 

@@ -288,3 +288,26 @@ def test_schedule_from_bad_labels() -> None:
     labels = {"oca.schedule": "on", "oca.schedule.every": "soon"}
     assert schedule_from_labels(labels) == Schedule(enabled=True, every=30)
     assert schedule_from_labels({"oca.schedule.every": "99999"}) == Schedule()
+
+
+async def test_list_reads_every_page(
+    omnigent: OmnigentEmulator, agents_dir: Path
+) -> None:
+    oldest = omnigent.add_session(WORKER_LABELS, title="oldest")
+    for _ in range(1000):
+        omnigent.add_session({})
+    agents, client = connect(omnigent, agents_dir)
+    async with client:
+        listed = await agents.list_all()
+    assert [a.id for a in listed] == [oldest]
+
+
+async def test_the_harness_comes_from_the_label_or_the_session(
+    omnigent: OmnigentEmulator, agents_dir: Path
+) -> None:
+    old = omnigent.add_session({"oca.role": "worker"}, harness="codex")
+    agents, client = connect(omnigent, agents_dir)
+    async with client:
+        assert (await agents.get(old)).harness == "codex"
+        renamed = await agents.rename(old, "New")
+    assert (renamed.name, renamed.harness) == ("New", "codex")
