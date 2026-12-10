@@ -145,6 +145,11 @@ export function ChatScreen({
   const [status, setStatus] = React.useState(agent?.status ?? "")
   const [usage, setUsage] = React.useState<Usage | null>(agent?.usage ?? null)
   const [error, setError] = React.useState<string | null>(null)
+  // Ids of the messages the user sent from this screen. Only these are
+  // scroll anchors. See the note at `scrollAnchor` below.
+  const [sentIds, setSentIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
   // When the turn started, in ms. The status does not say, so it is when
   // this screen first saw the agent working.
   const [workingSince, setWorkingSince] = React.useState<number | null>(() =>
@@ -212,6 +217,7 @@ export function ChatScreen({
         text,
         created_at: Math.floor(Date.now() / 1000),
       }
+      setSentIds((ids) => new Set(ids).add(message.id))
       setMessages((list) => upsert(list, message))
     } catch (e) {
       setError((e as Error).message)
@@ -254,7 +260,16 @@ export function ChatScreen({
                   <MessageScrollerItem
                     key={entry.message.id}
                     messageId={entry.message.id}
-                    scrollAnchor={entry.message.role === "user"}
+                    // A new anchor scrolls to the top of the view. The
+                    // scroller also scrolls to any anchor it has not
+                    // scrolled to before when the item count stays the
+                    // same, like when a turn ends. So if old messages
+                    // were anchors, the view jumped to the first message
+                    // at the end of every turn.
+                    scrollAnchor={
+                      entry.message.role === "user" &&
+                      sentIds.has(entry.message.id)
+                    }
                   >
                     <ChatItem message={entry.message} />
                   </MessageScrollerItem>
