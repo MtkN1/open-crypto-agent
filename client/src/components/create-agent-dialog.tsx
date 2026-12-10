@@ -6,6 +6,7 @@ import { ScheduleSelect } from "@/components/schedule-select"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -203,8 +204,14 @@ export function CreateAgentDialog({
             <div className="flex flex-col gap-2">
               <Label htmlFor="role">Role</Label>
               <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-                <SelectTrigger id="role" className="w-full">
-                  <SelectValue />
+                <SelectTrigger
+                  id="role"
+                  className="w-full"
+                  aria-describedby="role-note"
+                >
+                  {/* Only the name here. The note goes under the field,
+                      where it has room. */}
+                  <SelectValue>{ROLE_INFO[role].label}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {ROLES.map((r) => (
@@ -217,6 +224,9 @@ export function CreateAgentDialog({
                   ))}
                 </SelectContent>
               </Select>
+              <p id="role-note" className="text-xs text-muted-foreground">
+                {ROLE_INFO[role].note}
+              </p>
             </div>
             <HarnessPicker
               harnesses={harnesses}
@@ -291,6 +301,11 @@ export function CreateAgentDialog({
             {error && <p className="text-sm text-destructive">{error}</p>}
           </div>
           <DialogFooter className="shrink-0">
+            <DialogClose asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </DialogClose>
             <Button
               type="submit"
               disabled={!harness || !name.trim() || creating}

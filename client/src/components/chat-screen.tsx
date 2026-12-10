@@ -1,13 +1,12 @@
 import * as React from "react"
 import {
   ArrowUpIcon,
-  CheckIcon,
   CircleAlertIcon,
-  CopyIcon,
   MenuIcon,
   PanelLeftOpenIcon,
   PlusIcon,
   SquareIcon,
+  TimerIcon,
   XIcon,
 } from "lucide-react"
 import { Streamdown } from "streamdown"
@@ -18,6 +17,7 @@ import {
   isActivity,
   ReasoningRow,
 } from "@/components/chat-activity"
+import { CopyButton } from "@/components/copy-button"
 import { HarnessIcon } from "@/components/harness-icon"
 import { ScheduleSelect } from "@/components/schedule-select"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -391,11 +391,7 @@ export function ChatScreen({
                 history.state === "loaded" &&
                 messages.length === 0 &&
                 !draft &&
-                !working && (
-                  <p className="m-auto text-sm text-muted-foreground">
-                    Say hello to the agent.
-                  </p>
-                )}
+                !working && <EmptyChat agent={agent} />}
               {entries.map((entry, index) =>
                 entry.kind === "message" ? (
                   <MessageScrollerItem
@@ -511,6 +507,20 @@ export function ChatScreen({
           footer={usage && <UsageLabel usage={usage} />}
         />
       </div>
+    </div>
+  )
+}
+
+/** A chat with no messages yet: who the agent is and what it does. */
+function EmptyChat({ agent }: { agent: Agent | null }) {
+  if (!agent) return null
+  return (
+    <div className="m-auto flex max-w-sm flex-col items-center gap-1 text-center">
+      <h2 className="text-lg font-medium break-all">{agent.name}</h2>
+      <p className="text-sm text-muted-foreground">
+        {ROLE_INFO[agent.role].note}.
+      </p>
+      <p className="text-sm text-muted-foreground">Send a message to start.</p>
     </div>
   )
 }
@@ -747,34 +757,6 @@ function timeLabel(seconds: number): string {
   })
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = React.useState(false)
-  React.useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(timer)
-  }, [copied])
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label={copied ? "Copied" : "Copy"}
-      title={copied ? "Copied" : "Copy"}
-      onClick={() => void copy()}
-    >
-      {copied ? <CheckIcon /> : <CopyIcon />}
-    </Button>
-  )
-}
-
 /** Copy and time under a message. They show when the pointer is on it. */
 function MessageActions({
   message,
@@ -819,6 +801,21 @@ function ChatItem({
           </Bubble>
         </MessageContent>
       </Message>
+    )
+  }
+  if (isScheduled(message)) {
+    // The app sent it, not a person. Show a short line, not a bubble, so
+    // the person's own messages stand out.
+    return (
+      <Marker title={message.text}>
+        <MarkerIcon>
+          <TimerIcon />
+        </MarkerIcon>
+        <MarkerContent>
+          Scheduled run
+          {message.created_at !== null && ` · ${timeLabel(message.created_at)}`}
+        </MarkerContent>
+      </Marker>
     )
   }
   if (message.role === "user") {

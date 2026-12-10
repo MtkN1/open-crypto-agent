@@ -15,6 +15,7 @@ import {
   WrenchIcon,
 } from "lucide-react"
 
+import { CopyButton } from "@/components/copy-button"
 import { Spinner } from "@/components/ui/spinner"
 import type { ChatMessage, ToolCall } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -151,7 +152,12 @@ function Row({
 function Block({ label, text }: { label: string; text: string }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        {text && (
+          <CopyButton text={text} label={`Copy the ${label.toLowerCase()}`} />
+        )}
+      </div>
       <pre className="max-h-64 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap">
         {text || "(empty)"}
       </pre>
