@@ -6,13 +6,10 @@ from pathlib import Path
 
 import pytest
 from open_crypto_agent import scheduler as scheduler_module
-from open_crypto_agent.agents import (
-    AgentError,
-    AgentInfo,
-    OmnigentUnavailableError,
-    Schedule,
-)
+from open_crypto_agent.agents import AgentInfo
+from open_crypto_agent.errors import AgentError, OmnigentUnavailableError
 from open_crypto_agent.scheduler import Scheduler, read_steps, wake_message
+from open_crypto_agent.schedules import Schedule
 
 pytestmark = pytest.mark.anyio
 

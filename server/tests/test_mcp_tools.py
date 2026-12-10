@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from conftest import APP_URL, LOCAL
 from fastapi.testclient import TestClient
-from open_crypto_agent.agents import AgentError
+from open_crypto_agent.errors import AgentError
 from open_crypto_agent.mcp_tools import Limits, build_mcp, pick_harness, tools_version
 from support.omnigent import OmnigentEmulator, connect
 
@@ -127,6 +127,16 @@ def test_create_with_a_schedule(client: TestClient) -> None:
     assert default["schedule"] == {"enabled": True, "every_minutes": 30}
     assert custom["schedule"] == {"enabled": True, "every_minutes": 10}
     assert off["schedule"] == {"enabled": False, "every_minutes": 30}
+
+
+def test_create_with_zero_minutes_is_an_error(
+    client: TestClient, omnigent: OmnigentEmulator
+) -> None:
+    # Like set_schedule and the REST API. Before, this made a 30 minute
+    # schedule without a word.
+    result = call(client, "create_agent", role="worker", name="w", every_minutes=0)
+    assert "1 to 1440" in error_text(result)
+    assert omnigent.created == []
 
 
 def test_set_schedule(client: TestClient, omnigent: OmnigentEmulator) -> None:

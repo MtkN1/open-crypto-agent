@@ -12,13 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 
-from open_crypto_agent.agents import (
-    MCP_ROLES,
-    AgentError,
-    Schedule,
-    check_role,
-    default_schedule,
-)
+from open_crypto_agent.agents import MCP_ROLES, check_role
+from open_crypto_agent.errors import AgentError
+from open_crypto_agent.schedules import resolve_schedule
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -181,11 +177,7 @@ def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
         agents = get_agents()
         await check_can_create(agents, role, limits)
         chosen = harness or await pick_harness(agents)
-        default = default_schedule(role)
-        schedule = Schedule(
-            enabled=default.enabled if scheduled is None else scheduled,
-            every=every_minutes or default.every,
-        )
+        schedule = resolve_schedule(role, enabled=scheduled, every=every_minutes)
         created = await agents.create(
             role, chosen, model, name, effort, schedule=schedule
         )

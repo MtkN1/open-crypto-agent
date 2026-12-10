@@ -11,7 +11,7 @@ import json
 import re
 import tarfile
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx  # omnigent-client uses it, so it is always there.
@@ -35,7 +35,16 @@ from omnigent_client import OmnigentError
 # fails if they change.
 from omnigent_client._sessions import Session, SessionListItem
 
+from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
 from open_crypto_agent.onboarding import ONBOARDING_PREFIX
+from open_crypto_agent.schedules import (
+    SCHEDULED_PREFIX,
+    Schedule,
+    check_every,
+    default_schedule,
+    schedule_from_labels,
+    schedule_labels,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Sequence
@@ -48,22 +57,6 @@ ROLES = ("coordinator", "research", "worker")
 
 ROLE_LABEL_KEY = "oca.role"
 HARNESS_LABEL_KEY = "oca.harness"
-SCHEDULE_LABEL_KEY = "oca.schedule"
-"""``on`` or ``off``: whether the app wakes the agent on a schedule."""
-EVERY_LABEL_KEY = "oca.schedule.every"
-"""Minutes between two scheduled runs, like ``30``."""
-
-DEFAULT_EVERY = 30
-"""Minutes between two scheduled runs, when nobody picks a number."""
-MIN_EVERY = 1
-MAX_EVERY = 24 * 60
-
-SCHEDULED_ROLES = ("research", "worker")
-"""The roles whose new agents have the schedule on by default.
-
-The coordinator talks with the person, so its schedule starts off.
-"""
-
 WORKSPACE_FILE = "WORKSPACE.md"
 """The workspace rules in ``agents/``. The app adds them to every role's prompt."""
 
@@ -87,16 +80,6 @@ which live in the home folder that the sandbox hides.
 """
 
 PROMPT_FILE = "AGENTS.md"
-
-SCHEDULED_FILE = "SCHEDULED.md"
-"""The steps of a scheduled run, in a role's folder, like ``agents/worker/``.
-
-The scheduler adds them to each scheduled run message, not to the prompt,
-so they do not count against the prompt size limit.
-"""
-
-SCHEDULED_PREFIX = "[Scheduled run]"
-"""How a scheduled run message starts. The chat shows only its first part."""
 
 MCP_ROLES = ("coordinator", "research")
 """The roles that get the app's MCP tools (see ``mcp_tools.py``).
@@ -140,50 +123,6 @@ class Model:
 
 
 @dataclass(frozen=True)
-class Schedule:
-    """When the app wakes an agent on its own.
-
-    When ``enabled``, the app sends the agent a message every ``every``
-    minutes, unless the agent is still busy. The app keeps the schedule in
-    the agent's Omnigent session labels, so it stays when the app restarts.
-    """
-
-    enabled: bool = False
-    every: int = DEFAULT_EVERY
-
-
-def check_every(every: int) -> None:
-    """Raise :class:`AgentError` if ``every`` minutes is out of range."""
-    if not MIN_EVERY <= every <= MAX_EVERY:
-        msg = f"every must be {MIN_EVERY} to {MAX_EVERY} minutes, not {every}"
-        raise AgentError(msg)
-
-
-def default_schedule(role: str) -> Schedule:
-    """Return the schedule a new agent of ``role`` gets."""
-    return Schedule(enabled=role in SCHEDULED_ROLES)
-
-
-def schedule_from_labels(labels: dict[str, str]) -> Schedule:
-    """Read a schedule from session labels. No labels means off."""
-    try:
-        every = int(labels.get(EVERY_LABEL_KEY, DEFAULT_EVERY))
-    except ValueError:
-        every = DEFAULT_EVERY
-    if not MIN_EVERY <= every <= MAX_EVERY:
-        every = DEFAULT_EVERY
-    return Schedule(enabled=labels.get(SCHEDULE_LABEL_KEY) == "on", every=every)
-
-
-def schedule_labels(schedule: Schedule) -> dict[str, str]:
-    """Return the session labels for ``schedule``."""
-    return {
-        SCHEDULE_LABEL_KEY: "on" if schedule.enabled else "off",
-        EVERY_LABEL_KEY: str(schedule.every),
-    }
-
-
-@dataclass(frozen=True)
 class AgentInfo:
     """One agent: an Omnigent session with a role.
 
@@ -198,7 +137,7 @@ class AgentInfo:
     status: str
     created_at: int
     effort: str | None = None
-    schedule: Schedule = Schedule()
+    schedule: Schedule = field(default_factory=Schedule)
     usage: Usage | None = None
     """``None`` in the list. :meth:`Agents.get` fills it in."""
 
@@ -315,24 +254,6 @@ class Transports:
     direct: httpx2.AsyncBaseTransport | None = None
 
 
-class AgentError(Exception):
-    """Something the web client should show to the person."""
-
-
-class OmnigentUnavailableError(AgentError):
-    """Omnigent did not answer, or failed on its side.
-
-    The API answers ``502`` for this, not ``400``: the person did nothing
-    wrong, but Omnigent may not be running.
-    """
-
-    def __init__(self, what: str, reason: str) -> None:
-        super().__init__(
-            f"Omnigent did not answer when the app tried to {what}: {reason}. "
-            "Check that it runs (pitchfork logs omnigent)."
-        )
-
-
 def _omnigent_error(
     what: str, status: int | None, text: str, agent_id: str | None
 ) -> AgentError:
@@ -342,13 +263,6 @@ def _omnigent_error(
     if status == httpx2.codes.NOT_FOUND and agent_id is not None:
         return NoAgentError(agent_id)
     return AgentError(f"could not {what}: {text}")
-
-
-class NoAgentError(AgentError):
-    """There is no agent with this id."""
-
-    def __init__(self, agent_id: str) -> None:
-        super().__init__(f"no agent with id {agent_id!r}")
 
 
 def agent_name(role: str, harness: str) -> str:
@@ -1070,11 +984,7 @@ class Agents:
         ``None`` keeps what the agent has now.
         """
         info = await self.get(agent_id)
-        schedule = Schedule(
-            enabled=info.schedule.enabled if enabled is None else enabled,
-            every=info.schedule.every if every is None else every,
-        )
-        check_every(schedule.every)
+        schedule = info.schedule.with_changes(enabled=enabled, every=every)
         async with self._calling("change the schedule", agent_id):
             session = await self._client.sessions.set_labels(
                 agent_id, schedule_labels(schedule)

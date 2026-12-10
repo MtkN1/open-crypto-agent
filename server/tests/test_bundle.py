@@ -4,11 +4,8 @@ from pathlib import Path
 
 import pytest
 from omnigent.spec import parse
-from open_crypto_agent.agents import (
-    ROLES,
-    AgentError,
-    bundle_agent,
-)
+from open_crypto_agent.agents import ROLES, bundle_agent
+from open_crypto_agent.errors import AgentError
 from support.omnigent import read_bundle
 
 REPO_AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"

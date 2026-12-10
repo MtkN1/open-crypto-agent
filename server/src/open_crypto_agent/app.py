@@ -16,27 +16,23 @@ from omnigent_client import OmnigentClient
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.agents import (
-    AgentError,
     AgentInfo,
     Agents,
     ChatEvent,
     KeepAlive,
     MessageDone,
-    NoAgentError,
-    OmnigentUnavailableError,
     ReasoningDelta,
-    Schedule,
     StatusChanged,
     TextDelta,
     ToolOutput,
     Transports,
     UsageChanged,
     check_role,
-    default_schedule,
 )
 from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
 from open_crypto_agent.bots import BotError, BotInfo, Bots, NoBotError
 from open_crypto_agent.environment import find_tools, git_remote
+from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
 from open_crypto_agent.mcp_tools import (
     DEFAULT_MAX_WORKERS,
     Limits,
@@ -53,6 +49,7 @@ from open_crypto_agent.onboarding import (
     onboarding_message,
 )
 from open_crypto_agent.scheduler import Scheduler
+from open_crypto_agent.schedules import MAX_EVERY, MIN_EVERY, resolve_schedule
 from open_crypto_agent.secrets_store import (
     KINDS,
     NoSecretError,
@@ -282,7 +279,7 @@ class ScheduleIn(BaseModel):
     """Send only what changes."""
 
     enabled: bool | None = None
-    every_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
+    every_minutes: int | None = Field(default=None, ge=MIN_EVERY, le=MAX_EVERY)
 
 
 class UsageOut(BaseModel):
@@ -401,12 +398,10 @@ async def create_agent(body: CreateIn, request: Request) -> AgentOut:
     """
     schedule = None
     if body.schedule is not None:
-        default = default_schedule(body.role)
-        schedule = Schedule(
-            enabled=default.enabled
-            if body.schedule.enabled is None
-            else body.schedule.enabled,
-            every=body.schedule.every_minutes or default.every,
+        schedule = resolve_schedule(
+            body.role,
+            enabled=body.schedule.enabled,
+            every=body.schedule.every_minutes,
         )
     service = _service(request)
     info = await service.create(

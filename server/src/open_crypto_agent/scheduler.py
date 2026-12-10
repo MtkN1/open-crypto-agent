@@ -1,6 +1,6 @@
 """Scheduled runs: wake agents on their own, every few minutes.
 
-Each agent has a :class:`~open_crypto_agent.agents.Schedule`, kept in its
+Each agent has a :class:`~open_crypto_agent.schedules.Schedule`, kept in its
 Omnigent session labels. While the app runs, :class:`Scheduler` looks at
 all agents every :data:`TICK` seconds. When an agent's time has come, it
 sends the agent a message (:func:`wake_message`), like a person would.
@@ -22,7 +22,8 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
-from open_crypto_agent.agents import SCHEDULED_FILE, SCHEDULED_PREFIX, AgentError
+from open_crypto_agent.errors import AgentError
+from open_crypto_agent.schedules import SCHEDULED_FILE, SCHEDULED_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Callable

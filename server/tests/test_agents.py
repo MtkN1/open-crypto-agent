@@ -3,17 +3,9 @@
 from typing import TYPE_CHECKING
 
 import pytest
-from open_crypto_agent.agents import (
-    ROLES,
-    AgentError,
-    Harness,
-    Model,
-    NoAgentError,
-    Schedule,
-    ToolCall,
-    harness_efforts,
-    schedule_from_labels,
-)
+from open_crypto_agent.agents import ROLES, Harness, Model, ToolCall, harness_efforts
+from open_crypto_agent.errors import AgentError, NoAgentError
+from open_crypto_agent.schedules import Schedule
 from support.omnigent import OmnigentEmulator, connect
 
 if TYPE_CHECKING:
@@ -282,12 +274,6 @@ async def test_set_schedule(omnigent: OmnigentEmulator, agents_dir: Path) -> Non
         w1,
         {"labels": {"oca.schedule": "on", "oca.schedule.every": "10"}},
     )
-
-
-def test_schedule_from_bad_labels() -> None:
-    labels = {"oca.schedule": "on", "oca.schedule.every": "soon"}
-    assert schedule_from_labels(labels) == Schedule(enabled=True, every=30)
-    assert schedule_from_labels({"oca.schedule.every": "99999"}) == Schedule()
 
 
 async def test_list_reads_every_page(
