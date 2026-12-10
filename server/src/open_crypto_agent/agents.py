@@ -859,7 +859,7 @@ class Agents:
             msg = f"unknown harness {harness!r}"
             raise AgentError(msg)
         _check_effort(harness, effort)
-        omnigent_agent_id = await self._install_agent(role, harness)
+        omnigent_agent_id = await self.install(role, harness)
         host_id = (await self._host())["host_id"]
         session = await self._client.sessions.create_from_agent_id(
             omnigent_agent_id,
@@ -879,7 +879,12 @@ class Agents:
             return await self.set_model(session.id, model)
         return await self.get(session.id)
 
-    async def _install_agent(self, role: str, harness: str) -> str:
+    async def install(self, role: str, harness: str) -> str:
+        """Install the Omnigent agent for ``role`` on ``harness``. Return its id.
+
+        Installing the same files again returns the same id and changes
+        nothing.
+        """
         bundle = bundle_agent(
             self._agents_dir / role,
             role,
@@ -921,7 +926,7 @@ class Agents:
             }
         )
         for role, harness in pairs:
-            await self._install_agent(role, harness)
+            await self.install(role, harness)
         return [agent_name(role, harness) for role, harness in pairs]
 
     async def rename(self, agent_id: str, name: str) -> AgentInfo:
