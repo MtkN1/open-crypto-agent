@@ -1,5 +1,11 @@
 """Fixtures for all tests."""
 
+import json
+import os
+import signal
+import sys
+from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,7 +16,6 @@ from support.omnigent import OmnigentEmulator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
     from fastapi import FastAPI
 
@@ -55,8 +60,43 @@ def workspace(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the app's config folder, in a temporary folder.
+
+    Bots read it from the environment, so it is set there too. Tests never
+    read the real secrets.
+    """
+    folder = tmp_path / "config"
+    monkeypatch.setenv("OPEN_CRYPTO_AGENT_CONFIG_DIR", str(folder))
+    return folder
+
+
+@pytest.fixture
+def pitchfork(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Put a fake ``pitchfork`` first on ``PATH``. Return its state file.
+
+    See ``support/fake_pitchfork.py``. All its daemons stop after the test.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = Path(__file__).parent / "support" / "fake_pitchfork.py"
+    command = bin_dir / "pitchfork"
+    command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    command.chmod(0o755)
+    state = tmp_path / "pitchfork" / "state.json"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_PITCHFORK_STATE", str(state))
+    yield state
+    if state.is_file():
+        for entry in json.loads(state.read_text()).values():
+            if group := entry.get("group"):
+                with suppress(ProcessLookupError):
+                    os.killpg(group, signal.SIGKILL)
+
+
+@pytest.fixture
 def make_app(
-    tmp_path: Path, workspace: Path, omnigent: OmnigentEmulator
+    workspace: Path, config_dir: Path, omnigent: OmnigentEmulator
 ) -> Callable[..., FastAPI]:
     """Return a function that makes a new app on the emulator.
 
@@ -67,7 +107,7 @@ def make_app(
     def make(**changes: object) -> FastAPI:
         options: dict[str, object] = {
             "workspace": workspace,
-            "config_dir": tmp_path / "config",
+            "config_dir": config_dir,
             "omnigent": omnigent.transports(),
         }
         return create_app(AppConfig(**options | changes))  # ty: ignore[invalid-argument-type]
