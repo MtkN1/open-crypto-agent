@@ -51,11 +51,11 @@ import {
   listModels,
   sendMessage,
   updateAgent,
+  type AgentChanges,
   type ChatMessage,
   type Agent,
   type Harness,
   type Model,
-  type Schedule,
   type Usage,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
@@ -244,7 +244,12 @@ export function ChatScreen({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header agent={agent} status={status} onChange={onChange} />
+      <Header
+        agent={agent}
+        status={status}
+        onChange={onChange}
+        onError={setError}
+      />
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport>
@@ -346,8 +351,8 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
       <h2 className="text-lg font-medium">No coordinators yet</h2>
       <p className="text-sm text-muted-foreground">
-        A agent is a main agent you chat with. Create one to start chatting. You
-        can have many, each on its own harness.
+        A coordinator is the main agent you chat with. Create one to start
+        chatting. You can have many, each on its own harness.
       </p>
       <Button onClick={onCreate}>
         <PlusIcon />
@@ -361,10 +366,12 @@ function Header({
   agent,
   status,
   onChange,
+  onError,
 }: {
   agent: Agent | null
   status: string
   onChange: (agent: Agent) => void
+  onError: (message: string | null) => void
 }) {
   if (!agent) {
     return (
@@ -374,17 +381,29 @@ function Header({
       </header>
     )
   }
-  return <AgentHeader agent={agent} status={status} onChange={onChange} />
+  return (
+    <AgentHeader
+      agent={agent}
+      status={status}
+      onChange={onChange}
+      onError={onError}
+    />
+  )
 }
+
+/** What a header setting changes. The name is for error messages. */
+type Setting = "model" | "effort" | "schedule"
 
 function AgentHeader({
   agent,
   status,
   onChange,
+  onError,
 }: {
   agent: Agent
   status: string
   onChange: (agent: Agent) => void
+  onError: (message: string | null) => void
 }) {
   const [models, setModels] = React.useState<Model[]>([])
   const [harness, setHarness] = React.useState<Harness>()
@@ -415,24 +434,19 @@ function AgentHeader({
       ? listed
       : [currentEffort, ...listed]
 
-  async function change(value: string) {
-    onChange(
-      await updateAgent(agent.id, {
-        model: value === DEFAULT_MODEL ? null : value,
-      })
-    )
-  }
+  // The setting that is saving now. Its select is turned off until then.
+  const [saving, setSaving] = React.useState<Setting | null>(null)
 
-  async function changeSchedule(schedule: Schedule) {
-    onChange(await updateAgent(agent.id, { schedule }))
-  }
-
-  async function changeEffort(value: string) {
-    onChange(
-      await updateAgent(agent.id, {
-        effort: value === DEFAULT_EFFORT ? null : value,
-      })
-    )
+  async function save(changes: AgentChanges, what: Setting) {
+    setSaving(what)
+    onError(null)
+    try {
+      onChange(await updateAgent(agent.id, changes))
+    } catch (e) {
+      onError(`Could not change the ${what}: ${(e as Error).message}`)
+    } finally {
+      setSaving(null)
+    }
   }
 
   return (
@@ -457,11 +471,21 @@ function AgentHeader({
       <div className="ml-auto flex items-center gap-2">
         <ScheduleSelect
           value={agent.schedule}
-          onChange={changeSchedule}
+          onChange={(schedule) => void save({ schedule }, "schedule")}
+          disabled={saving === "schedule"}
           size="sm"
           align="end"
         />
-        <Select value={current} onValueChange={change}>
+        <Select
+          value={current}
+          onValueChange={(value) =>
+            void save(
+              { model: value === DEFAULT_MODEL ? null : value },
+              "model"
+            )
+          }
+          disabled={saving === "model"}
+        >
           <SelectTrigger size="sm" aria-label="Model">
             <SelectValue />
           </SelectTrigger>
@@ -475,7 +499,16 @@ function AgentHeader({
           </SelectContent>
         </Select>
         {efforts.length > 0 && (
-          <Select value={currentEffort} onValueChange={changeEffort}>
+          <Select
+            value={currentEffort}
+            onValueChange={(value) =>
+              void save(
+                { effort: value === DEFAULT_EFFORT ? null : value },
+                "effort"
+              )
+            }
+            disabled={saving === "effort"}
+          >
             <SelectTrigger size="sm" aria-label="Reasoning effort">
               <SelectValue />
             </SelectTrigger>

@@ -142,15 +142,15 @@ export function createAgent(input: {
  * Send only what changes. `model: null` and `effort: null` go back to the
  * harness default.
  */
-export function updateAgent(
-  id: string,
-  changes: {
-    name?: string
-    model?: string | null
-    effort?: string | null
-    schedule?: Partial<Schedule>
-  }
-): Promise<Agent> {
+/** What `updateAgent` can change. Leave out what stays the same. */
+export type AgentChanges = {
+  name?: string
+  model?: string | null
+  effort?: string | null
+  schedule?: Partial<Schedule>
+}
+
+export function updateAgent(id: string, changes: AgentChanges): Promise<Agent> {
   return request(agentPath(id), {
     method: "PATCH",
     body: JSON.stringify(changes),

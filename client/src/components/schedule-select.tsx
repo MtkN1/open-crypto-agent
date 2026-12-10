@@ -24,6 +24,7 @@ export function ScheduleSelect({
   size = "default",
   align,
   className,
+  disabled = false,
 }: {
   value: Schedule
   onChange: (schedule: Schedule) => void
@@ -31,11 +32,13 @@ export function ScheduleSelect({
   size?: "sm" | "default"
   align?: "start" | "center" | "end"
   className?: string
+  disabled?: boolean
 }) {
   return (
     <Select
       value={scheduleValue(value)}
       onValueChange={(v) => onChange(scheduleFromValue(v, value))}
+      disabled={disabled}
     >
       <SelectTrigger
         id={id}

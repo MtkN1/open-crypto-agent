@@ -154,6 +154,7 @@ function SidebarSection({
           size="icon-sm"
           className="mr-0.5 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
           aria-label={`New ${info.label.toLowerCase()}`}
+          title={`New ${info.label.toLowerCase()}`}
           onClick={() => onCreate(role)}
         >
           <PlusIcon />
@@ -200,7 +201,9 @@ function SidebarItem({
       <a
         href={`/c/${encodeURIComponent(agent.id)}`}
         aria-current={selected ? "page" : undefined}
-        title={harness ? harnessInfo(harness).label : undefined}
+        title={
+          harness ? `${agent.name} · ${harnessInfo(harness).label}` : agent.name
+        }
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2"
         onClick={(event) => {
           // Let the browser open a new tab on Ctrl/Cmd+click.
@@ -234,6 +237,7 @@ function SidebarItem({
             size="icon-sm"
             className="mr-0.5 shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
             aria-label={`Actions for ${agent.name}`}
+            title="Rename or delete"
           >
             <EllipsisIcon />
           </Button>

@@ -74,6 +74,8 @@ function SecretsBody() {
   const [kinds, setKinds] = React.useState<SecretKind[]>()
   const [error, setError] = React.useState<string | null>(null)
   const [deleting, setDeleting] = React.useState<string | null>(null)
+  // The secret that asks "Delete?" now. A deleted value cannot come back.
+  const [confirming, setConfirming] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     Promise.all([listSecrets(), listSecretKinds()])
@@ -94,6 +96,7 @@ function SecretsBody() {
 
   async function remove(name: string) {
     setDeleting(name)
+    setConfirming(null)
     setError(null)
     try {
       await deleteSecret(name)
@@ -123,23 +126,49 @@ function SecretsBody() {
             key={secret.name}
             className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
           >
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-mono">{secret.name}</span>
-              <span className="truncate text-xs text-muted-foreground">
-                {[secret.venue, kindLabel(secret.kind), secret.note]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Delete ${secret.name}`}
-              disabled={deleting === secret.name}
-              onClick={() => remove(secret.name)}
-            >
-              {deleting === secret.name ? <Spinner /> : <Trash2Icon />}
-            </Button>
+            {confirming === secret.name ? (
+              <>
+                <p className="min-w-0 flex-1">
+                  Delete <span className="font-mono">{secret.name}</span>?
+                  Agents and bots that use it stop working.
+                </p>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void remove(secret.name)}
+                >
+                  Delete
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirming(null)}
+                >
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-mono">{secret.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {[secret.venue, kindLabel(secret.kind), secret.note]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Delete ${secret.name}`}
+                  title="Delete"
+                  disabled={deleting === secret.name}
+                  onClick={() => setConfirming(secret.name)}
+                >
+                  {deleting === secret.name ? <Spinner /> : <Trash2Icon />}
+                </Button>
+              </>
+            )}
           </div>
         ))}
       </div>
