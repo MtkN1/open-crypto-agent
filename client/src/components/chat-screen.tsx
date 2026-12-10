@@ -612,7 +612,10 @@ function Header({
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
       {menu}
-      <h1 className="min-w-0 truncate font-medium" title={agent.name}>
+      <h1
+        className="min-w-[min(5rem,max-content)] truncate font-medium"
+        title={agent.name}
+      >
         {agent.name}
       </h1>
       <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
@@ -688,10 +691,10 @@ function ModelControls({
       : [currentEffort, ...listed]
 
   const trigger =
-    "min-w-0 border-none bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent"
+    "min-w-0 border-transparent bg-transparent text-foreground shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted"
 
   return (
-    <div className="flex min-w-0 items-center">
+    <div className="flex min-w-0 items-center gap-0.5">
       <Select
         value={current}
         onValueChange={(value) =>
@@ -705,7 +708,7 @@ function ModelControls({
         <SelectTrigger size="sm" aria-label="Model" className={trigger}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent align="start">
+        <SelectContent position="popper" side="top" align="start">
           <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
           {options.map((m) => (
             <SelectItem key={m.id} value={m.id}>
@@ -732,7 +735,7 @@ function ModelControls({
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent align="start">
+          <SelectContent position="popper" side="top" align="start">
             <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
             {efforts.map((e) => (
               <SelectItem key={e} value={e}>
