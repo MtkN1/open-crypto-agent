@@ -12,11 +12,6 @@ pytestmark = pytest.mark.anyio
 AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 def agent(agent_id: str, **changes: object) -> AgentInfo:
     base = AgentInfo(
         id=agent_id,

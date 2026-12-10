@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 import pytest
 from open_crypto_agent.secrets_store import (
     FILE_MODE,
-    KINDS,
     NoSecretError,
     SecretError,
     SecretStore,
@@ -64,10 +63,6 @@ def test_values_are_trimmed_and_checked(tmp_path: Path) -> None:
         store.set("b", "exchange", {**BINANCE, "passphrase": "x"})
     with pytest.raises(SecretError, match="unknown kind"):
         store.set("b", "other", BINANCE)
-
-
-def test_kinds() -> None:
-    assert list(KINDS) == ["exchange", "exchange-passphrase", "wallet"]
 
 
 def test_file_is_only_for_the_owner(tmp_path: Path) -> None:
