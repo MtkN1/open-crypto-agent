@@ -15,7 +15,7 @@ from open_crypto_agent.onboarding import (
     needs_onboarding,
     onboarding_message,
 )
-from test_agents import read_bundle
+from support.omnigent import read_bundle
 from test_app import FakeAgents, client_with
 
 GUIDE = (AGENTS_DIR / "coordinator" / GUIDE_FILE).read_text()
