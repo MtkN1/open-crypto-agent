@@ -1,7 +1,8 @@
 """Start and stop everything with pitchfork.
 
 ``mise run up``, ``mise run start``, ``mise run dev``, and ``mise run stop``
-call this module. ``up`` updates and starts everything (see ``up.py``). It works the same on Windows, macOS, and Linux.
+call this module. ``up`` updates and starts everything (see ``up.py``).
+It works the same on Windows, macOS, and Linux.
 
 ``pitchfork.toml`` has the daemons that do not need the workspace: the
 Omnigent server, the Omnigent host, and the Vite dev server (``web``, only
