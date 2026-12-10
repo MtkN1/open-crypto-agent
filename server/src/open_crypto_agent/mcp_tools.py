@@ -8,7 +8,7 @@ coordinator and research agents when it installs them (see
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 
@@ -23,7 +23,7 @@ from open_crypto_agent.agents import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from open_crypto_agent.agents import AgentInfo, ChatMessage, Harness
+    from open_crypto_agent.agents import AgentInfo, Agents
 
 __all__ = ["MCP_ROLES", "Limits", "build_mcp", "mcp_url", "tools_version"]
 
@@ -33,29 +33,6 @@ READ_LIMIT = 50
 
 # The order to pick a harness in when the caller does not name one.
 PREFERRED_HARNESSES = ("claude-native", "codex-native")
-
-
-class AgentTools(Protocol):
-    """What the tools need from the agents."""
-
-    async def harnesses(self) -> list[Harness]: ...
-    async def list_all(self, role: str | None = None) -> list[AgentInfo]: ...
-    async def get(self, agent_id: str) -> AgentInfo: ...
-    async def create(  # noqa: PLR0913 - optional choices.
-        self,
-        role: str,
-        harness: str,
-        model: str | None,
-        name: str,
-        effort: str | None = None,
-        *,
-        schedule: Schedule | None = None,
-    ) -> AgentInfo: ...
-    async def set_schedule(
-        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
-    ) -> AgentInfo: ...
-    async def messages(self, agent_id: str) -> list[ChatMessage]: ...
-    async def send(self, agent_id: str, text: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -104,7 +81,7 @@ def _agent_row(agent: AgentInfo) -> dict[str, Any]:
     }
 
 
-async def pick_harness(agents: AgentTools) -> str:
+async def pick_harness(agents: Agents) -> str:
     """Pick a ready harness for a new agent when the caller names none."""
     ready = [h.id for h in await agents.harnesses() if h.status == "ready"]
     for harness in PREFERRED_HARNESSES:
@@ -116,7 +93,7 @@ async def pick_harness(agents: AgentTools) -> str:
     return ready[0]
 
 
-async def check_can_create(agents: AgentTools, role: str, limits: Limits) -> None:
+async def check_can_create(agents: Agents, role: str, limits: Limits) -> None:
     """Raise :class:`AgentError` if an agent may not create an agent of ``role``.
 
     Only a person creates coordinators, and the number of workers has a limit.
@@ -135,7 +112,7 @@ async def check_can_create(agents: AgentTools, role: str, limits: Limits) -> Non
             raise AgentError(msg)
 
 
-def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
+def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
     """Build the MCP server.
 
     ``get_agents`` returns the agents when a tool runs, so the server can be

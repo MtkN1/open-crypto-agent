@@ -8,7 +8,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import httpx2
 from fastapi import APIRouter, FastAPI, HTTPException, Request
@@ -21,11 +21,8 @@ from open_crypto_agent.agents import (
     AgentInfo,
     Agents,
     ChatEvent,
-    ChatMessage,
-    Harness,
     KeepAlive,
     MessageDone,
-    Model,
     NoAgentError,
     ReasoningDelta,
     Schedule,
@@ -78,36 +75,6 @@ BACKUP_INTERVAL = 30 * 60
 """Seconds between two backups of the workspace."""
 
 log = logging.getLogger(__name__)
-
-
-class AgentService(Protocol):
-    """What the routes need from the agents."""
-
-    async def harnesses(self) -> list[Harness]: ...
-    async def models(self, harness: str) -> list[Model]: ...
-    async def list_all(self, role: str | None = None) -> list[AgentInfo]: ...
-    async def get(self, agent_id: str) -> AgentInfo: ...
-    async def create(  # noqa: PLR0913 - optional choices.
-        self,
-        role: str,
-        harness: str,
-        model: str | None,
-        name: str,
-        effort: str | None = None,
-        *,
-        schedule: Schedule | None = None,
-    ) -> AgentInfo: ...
-    async def rename(self, agent_id: str, name: str) -> AgentInfo: ...
-    async def set_model(self, agent_id: str, model: str | None) -> AgentInfo: ...
-    async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo: ...
-    async def set_schedule(
-        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
-    ) -> AgentInfo: ...
-    async def delete(self, agent_id: str) -> None: ...
-    async def messages(self, agent_id: str) -> list[ChatMessage]: ...
-    async def send(self, agent_id: str, text: str) -> str: ...
-    async def interrupt(self, agent_id: str) -> None: ...
-    def events(self, agent_id: str) -> AsyncIterator[ChatEvent]: ...
 
 
 @dataclass(frozen=True)
@@ -388,7 +355,7 @@ class SendOut(BaseModel):
     id: str
 
 
-def _service(request: Request) -> AgentService:
+def _service(request: Request) -> Agents:
     return services(request).agents
 
 

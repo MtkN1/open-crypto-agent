@@ -122,3 +122,14 @@ def test_unknown_bot(client: TestClient) -> None:
     assert response.status_code == HTTPStatus.NOT_FOUND
     response = client.post("/api/bots/none/start")
     assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_backup_stops_when_a_saved_secret_is_in_the_workspace(
+    client: TestClient, workspace: Path
+) -> None:
+    client.put("/api/secrets/binance-main", json=BINANCE)
+    (workspace / "notes.md").write_text("my key is s3cret\n")
+    body = client.post("/api/backup").json()
+    assert body["committed"] is False
+    assert body["message"].startswith("Stopped: a saved secret value")
+    assert client.get("/api/environment").json()["last_backup"] == body

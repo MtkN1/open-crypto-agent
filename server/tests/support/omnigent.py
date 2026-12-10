@@ -604,3 +604,29 @@ def connect(
         transport=emulator.direct_transport(),
     )
     return agents, client
+
+
+def sse_events(text: str) -> list[tuple[str, Any]]:
+    """Return the events of a server-sent event stream, without comments."""
+    events = []
+    for block in text.split("\n\n"):
+        lines = [line for line in block.splitlines() if not line.startswith(":")]
+        if not lines:
+            continue
+        name = lines[0].removeprefix("event: ")
+        data = json.loads(lines[1].removeprefix("data: "))
+        events.append((name, data))
+    return events
+
+
+class Clock:
+    """A clock that tests move by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def minutes(self, count: float) -> None:
+        self.now += count * 60
