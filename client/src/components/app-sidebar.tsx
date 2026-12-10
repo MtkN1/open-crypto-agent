@@ -1,4 +1,5 @@
 import {
+  BotIcon,
   EllipsisIcon,
   KeyRoundIcon,
   PencilIcon,
@@ -36,6 +37,8 @@ export function AppSidebar({
   onRename,
   onDelete,
   onSecrets,
+  onBots,
+  runningBots,
 }: {
   agents: Agent[] | undefined
   selectedId: string | null
@@ -45,6 +48,9 @@ export function AppSidebar({
   onRename: (agent: Agent) => void
   onDelete: (agent: Agent) => void
   onSecrets: () => void
+  onBots: () => void
+  /** How many bots run now. `undefined` until the app knows. */
+  runningBots?: number
 }) {
   // Without a coordinator, "New agent" starts with one, because the
   // coordinator is where a person starts.
@@ -83,7 +89,25 @@ export function AppSidebar({
             />
           ))}
       </nav>
-      <div className="border-t px-2 py-2">
+      <div className="flex flex-col gap-0.5 border-t px-2 py-2">
+        <Button
+          variant="ghost"
+          className="w-full justify-start"
+          onClick={onBots}
+          disabled={failed}
+        >
+          <BotIcon />
+          Bots
+          {runningBots !== undefined && runningBots > 0 && (
+            <span
+              className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"
+              title={`${runningBots} running`}
+            >
+              <span className="size-2 rounded-full bg-emerald-500" />
+              {runningBots} running
+            </span>
+          )}
+        </Button>
         <Button
           variant="ghost"
           className="w-full justify-start"

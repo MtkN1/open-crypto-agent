@@ -72,6 +72,8 @@ curl -s -X DELETE http://127.0.0.1:8000/api/bots/funding-rate-carry    # stop an
 
 Use the strategy name as the bot name. Write in `NOTES.md` how the bot is
 started, so the next session can restart it.
+The person can stop bots in the app. If a bot you did not stop is stopped,
+ask before you start it again.
 
 ## Deploy
 

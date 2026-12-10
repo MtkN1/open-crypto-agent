@@ -63,6 +63,22 @@ def test_folder_must_be_in_the_workspace(tmp_path: Path) -> None:
         bots.start("Bad Name", "strategies/carry", ["true"])
 
 
+def test_restart_uses_the_saved_command(
+    tmp_path: Path, pitchfork: FakePitchfork
+) -> None:
+    bots = make_bots(tmp_path)
+    bots.start("carry", "strategies/carry", ["uv", "run", "bot.py"])
+    pitchfork.status = "stopped"
+    bots.stop("carry")
+    pitchfork.calls.clear()
+    pitchfork.status = "running"
+    assert bots.restart("carry").status == "running"
+    run = next(c for c in pitchfork.calls if c[0] == "run")
+    assert run[-3:] == ("uv", "run", "bot.py")
+    with pytest.raises(NoBotError):
+        bots.restart("none")
+
+
 @pytest.mark.usefixtures("pitchfork")
 def test_logs(tmp_path: Path) -> None:
     bots = make_bots(tmp_path)

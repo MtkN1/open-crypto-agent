@@ -147,3 +147,5 @@ def test_unknown_bot() -> None:
     assert client.get("/api/bots").json() == []
     response = client.get("/api/bots/none/logs")
     assert response.status_code == HTTPStatus.NOT_FOUND
+    response = client.post("/api/bots/none/start")
+    assert response.status_code == HTTPStatus.NOT_FOUND

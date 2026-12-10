@@ -683,6 +683,16 @@ def start_bot(name: str, body: BotIn, request: Request) -> BotOut:
     return _bot_out(_bots(request).start(name, body.folder, body.command))
 
 
+@app.post("/api/bots/{name}/start")
+def restart_bot(name: str, request: Request) -> BotOut:
+    """Start a bot again with its saved folder and command.
+
+    This works from other machines too, because it runs only a command
+    that an agent on this machine saved before.
+    """
+    return _bot_out(_bots(request).restart(name))
+
+
 @app.post("/api/bots/{name}/stop")
 def stop_bot(name: str, request: Request) -> BotOut:
     """Stop a bot."""
