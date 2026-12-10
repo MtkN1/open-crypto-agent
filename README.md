@@ -468,7 +468,7 @@ does not show the `[Onboarding]` message.
 | `PUT` | `/api/secrets/{name}` | Save a secret: `{"kind": "exchange", "venue": "binance", "note": "...", "values": {"api_key": "...", "api_secret": "..."}}`. The name is lowercase letters, digits, and dashes |
 | `DELETE` | `/api/secrets/{name}` | Delete a secret. Returns `204` |
 | `GET` | `/api/secrets/{name}/values` | `{"name": "...", "kind": "...", "venue": "...", "values": {...}}`. Only from this machine, else `403` |
-| `GET` | `/api/environment` | The workspace, the tools on this machine (`git`, `gh`, `docker`, `aws`, `gcloud`), the Git remote, and the last backup |
+| `GET` | `/api/backup` | `{"git_remote": "...", "last": {"committed": true, "pushed": true, "message": "..."}}`. `git_remote` is the `origin` URL of the workspace, or `null`. `last` is `null` before the first backup |
 | `POST` | `/api/backup` | Commit and push the workspace now |
 | `GET` | `/api/bots` | The bots and their status |
 | `PUT` | `/api/bots/{name}` | Start or restart a bot: `{"folder": "strategies/x", "command": ["uv", "run", "bot.py"]}`. Only from this machine |

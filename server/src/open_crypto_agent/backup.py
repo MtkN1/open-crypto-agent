@@ -53,6 +53,20 @@ def git(workspace: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def git_remote(workspace: Path) -> str | None:
+    """Return the URL of the ``origin`` remote of the workspace, if any.
+
+    Git answers, so ``include``, ``insteadOf``, and worktrees work too.
+    """
+    try:
+        result = git(workspace, "remote", "get-url", "origin")
+    except BackupError, OSError:
+        # No git, or no workspace folder.
+        return None
+    url = result.stdout.strip()
+    return url if result.returncode == 0 and url else None
+
+
 def ensure_repo(workspace: Path) -> bool:
     """Make the workspace a Git repository if it is not one.
 

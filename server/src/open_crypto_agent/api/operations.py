@@ -1,4 +1,4 @@
-"""The routes for operations: secrets, the environment, backups, and bots."""
+"""The routes for operations: secrets, backups, and bots."""
 
 import ipaddress
 from dataclasses import asdict
@@ -8,11 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.api import services
-from open_crypto_agent.environment import find_tools, git_remote
+from open_crypto_agent.backup import git_remote
 from open_crypto_agent.secrets_store import KINDS, SecretStore
 
 if TYPE_CHECKING:
-    from open_crypto_agent.backup import BackupResult
     from open_crypto_agent.bots import BotInfo, Bots
 
 
@@ -116,39 +115,25 @@ def read_secret(name: str, request: Request) -> SecretValuesOut:
     return SecretValuesOut(**asdict(_secrets(request).get(name)))
 
 
-class ToolOut(BaseModel):
-    name: str
-    purpose: str
-    path: str | None
-
-
 class BackupOut(BaseModel):
     committed: bool
     pushed: bool
     message: str
 
 
-class EnvironmentOut(BaseModel):
-    workspace: str
-    tools: list[ToolOut]
+class BackupStatusOut(BaseModel):
     git_remote: str | None
-    last_backup: BackupOut | None
+    last: BackupOut | None
 
 
-def _backup_out(result: BackupResult | None) -> BackupOut | None:
-    return None if result is None else BackupOut(**asdict(result))
-
-
-@router.get("/api/environment")
-def environment(request: Request) -> EnvironmentOut:
-    """Return what this machine has: tools, the Git remote, the last backup."""
+@router.get("/api/backup")
+def backup_status(request: Request) -> BackupStatusOut:
+    """Return the Git remote of the workspace and the last backup."""
     state = services(request)
-    workspace = state.config.workspace
-    return EnvironmentOut(
-        workspace=str(workspace),
-        tools=[ToolOut(**asdict(t)) for t in find_tools()],
-        git_remote=git_remote(workspace),
-        last_backup=_backup_out(state.backups.last),
+    last = state.backups.last
+    return BackupStatusOut(
+        git_remote=git_remote(state.config.workspace),
+        last=None if last is None else BackupOut(**asdict(last)),
     )
 
 

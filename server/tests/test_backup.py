@@ -11,6 +11,7 @@ from open_crypto_agent.backup import (
     backup,
     ensure_repo,
     git,
+    git_remote,
 )
 
 if TYPE_CHECKING:
@@ -113,3 +114,16 @@ def test_two_backups_at_once_both_work(tmp_path: Path) -> None:
     assert errors == []
     assert len(results) == len(threads)
     assert backups.last in results
+
+
+def test_git_remote_follows_insteadof(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    ensure_repo(repo)
+    git(repo, "config", "url.https://example.com/.insteadOf", "ex:")
+    git(repo, "remote", "add", "origin", "ex:someone/workspace.git")
+    assert git_remote(repo) == "https://example.com/someone/workspace.git"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert git_remote(plain) is None
+    assert git_remote(tmp_path / "missing") is None

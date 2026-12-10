@@ -42,14 +42,8 @@ With [CCXT](https://github.com/ccxt/ccxt), `api_key` is `apiKey`,
 
 ## Tools on this machine
 
-```sh
-curl -s http://127.0.0.1:8000/api/environment
-```
-
-This lists the tools that this machine has (`git`, `gh`, `docker`, `aws`,
-`gcloud`), the Git remote of the workspace, and the last backup. It does
-not check logins. Check them yourself, for example with `gh auth status`,
-`aws sts get-caller-identity`, or `gcloud auth list`.
+Check the tools and logins you need yourself, for example with
+`command -v docker` or `gh auth status`.
 
 ## Bots
 
@@ -95,10 +89,9 @@ when you finish a step. The app commits anything left and pushes to the
 `origin` remote every 30 minutes. It does not push if a secret value is in
 the changes.
 
-To back up now:
-
 ```sh
-curl -s -X POST http://127.0.0.1:8000/api/backup
+curl -s http://127.0.0.1:8000/api/backup            # the origin remote and the last backup
+curl -s -X POST http://127.0.0.1:8000/api/backup    # back up now
 ```
 
 If the workspace has no `origin` remote, the coordinator asks the person
