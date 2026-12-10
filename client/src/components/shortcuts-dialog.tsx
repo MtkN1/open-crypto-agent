@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next"
+
 import {
   Dialog,
   DialogContent,
@@ -7,7 +9,7 @@ import {
 } from "@/components/ui/dialog"
 import { HOTKEYS, type Hotkey } from "@/lib/hotkeys"
 
-const GROUPS: Hotkey["group"][] = ["General", "In chat"]
+const GROUPS: Hotkey["group"][] = ["general", "chat"]
 
 /** The list of keyboard shortcuts. Opens with Ctrl+/. */
 export function ShortcutsDialog({
@@ -17,20 +19,21 @@ export function ShortcutsDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>
-            Typing anywhere in the chat goes to the message box.
-          </DialogDescription>
+          <DialogTitle>{t("shortcuts.title")}</DialogTitle>
+          <DialogDescription>{t("shortcuts.description")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
           {GROUPS.map((group) => (
             <section key={group} className="flex flex-col gap-1.5">
               <h3 className="text-xs font-medium text-muted-foreground">
-                {group}
+                {group === "general"
+                  ? t("shortcuts.groupGeneral")
+                  : t("shortcuts.groupChat")}
               </h3>
               <dl className="flex flex-col gap-1.5">
                 {HOTKEYS.filter((h) => h.group === group).map((hotkey) => (
@@ -38,7 +41,7 @@ export function ShortcutsDialog({
                     key={hotkey.id}
                     className="flex items-center justify-between gap-4 text-sm"
                   >
-                    <dt>{hotkey.label}</dt>
+                    <dt>{t(`shortcuts.${hotkey.id}`)}</dt>
                     <dd className="flex shrink-0 gap-1">
                       {hotkey.keys.map((key) => (
                         <kbd

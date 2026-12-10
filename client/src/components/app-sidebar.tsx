@@ -3,6 +3,7 @@ import {
   BotIcon,
   EllipsisIcon,
   KeyRoundIcon,
+  LanguagesIcon,
   MonitorIcon,
   MoonIcon,
   PanelLeftCloseIcon,
@@ -13,6 +14,7 @@ import {
   TimerIcon,
   Trash2Icon,
 } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import { AgentStatusIcon } from "@/components/agent-status-icon"
 import { HarnessIcon } from "@/components/harness-icon"
@@ -31,7 +33,14 @@ import { Spinner } from "@/components/ui/spinner"
 import type { Agent, Role } from "@/lib/api"
 import { harnessInfo } from "@/lib/harnesses"
 import { hotkeyLabel } from "@/lib/hotkeys"
-import { ROLE_INFO, ROLES } from "@/lib/roles"
+import {
+  AUTO,
+  LANGUAGES,
+  pickedLanguage,
+  setLanguage,
+  type LanguageCode,
+} from "@/lib/i18n"
+import { ROLE_INFO, roleNote, ROLES } from "@/lib/roles"
 import { intervalLabel } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
 
@@ -68,6 +77,7 @@ export function AppSidebar({
   mobileOpen: boolean
   onMobileOpenChange: (open: boolean) => void
 }) {
+  const { t } = useTranslation()
   // Close the sheet when the window gets wide, where the column shows.
   React.useEffect(() => {
     const wide = window.matchMedia("(min-width: 768px)")
@@ -100,8 +110,10 @@ export function AppSidebar({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Hide the sidebar"
-                title={`Hide the sidebar (${hotkeyLabel("toggleSidebar")})`}
+                aria-label={t("sidebar.hide")}
+                title={t("sidebar.hideWithKey", {
+                  key: hotkeyLabel("toggleSidebar"),
+                })}
                 onClick={onCollapse}
               >
                 <PanelLeftCloseIcon />
@@ -155,6 +167,7 @@ function SidebarBody({
   onBots,
   runningBots,
 }: SidebarProps & { title: React.ReactNode }) {
+  const { t } = useTranslation()
   // Without a coordinator, "New agent" starts with one, because the
   // coordinator is where a person starts.
   const hasCoordinator = agents?.some((a) => a.role === "coordinator")
@@ -169,10 +182,10 @@ function SidebarBody({
           className="w-full justify-start"
           onClick={() => onCreate(hasCoordinator ? "research" : "coordinator")}
           disabled={failed}
-          title={`New agent (${hotkeyLabel("newAgent")})`}
+          title={t("sidebar.newAgentWithKey", { key: hotkeyLabel("newAgent") })}
         >
           <PlusIcon />
-          New agent
+          {t("sidebar.newAgent")}
         </Button>
       </div>
       <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-3 pb-2">
@@ -203,14 +216,14 @@ function SidebarBody({
           disabled={failed}
         >
           <BotIcon />
-          Bots
+          {t("sidebar.bots")}
           {runningBots !== undefined && runningBots > 0 && (
             <span
               className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"
-              title={`${runningBots} running`}
+              title={t("sidebar.botsRunning", { count: runningBots })}
             >
               <span className="size-2 rounded-full bg-emerald-500" />
-              {runningBots} running
+              {t("sidebar.botsRunning", { count: runningBots })}
             </span>
           )}
         </Button>
@@ -221,32 +234,80 @@ function SidebarBody({
           disabled={failed}
         >
           <KeyRoundIcon />
-          Secrets
+          {t("sidebar.secrets")}
         </Button>
+        <LanguageMenu />
         <ThemeMenu />
       </div>
     </>
   )
 }
 
-const THEMES: { value: Theme; label: string; icon: React.ReactNode }[] = [
-  { value: "light", label: "Light", icon: <SunIcon /> },
-  { value: "dark", label: "Dark", icon: <MoonIcon /> },
-  { value: "system", label: "System", icon: <MonitorIcon /> },
-]
+const THEMES = [
+  { value: "light", label: "sidebar.themeLight", icon: <SunIcon /> },
+  { value: "dark", label: "sidebar.themeDark", icon: <MoonIcon /> },
+  { value: "system", label: "sidebar.themeSystem", icon: <MonitorIcon /> },
+] as const satisfies { value: Theme; label: string; icon: React.ReactNode }[]
+
+/**
+ * Pick the language of the app's text, or follow the browser. The names
+ * are in their own language, so people find theirs in any language.
+ */
+function LanguageMenu() {
+  const { t, i18n } = useTranslation()
+  // Kept here too: picking the browser's own language changes nothing in
+  // i18next, so nothing else would draw the menu again.
+  const [value, setValue] = React.useState<LanguageCode | typeof AUTO>(
+    () => pickedLanguage() ?? AUTO
+  )
+  const current = LANGUAGES.find((l) => l.code === i18n.language)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" className="w-full justify-start">
+          <LanguagesIcon />
+          {t("sidebar.language")}
+          <span className="ml-auto text-xs text-muted-foreground">
+            {current?.name}
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-48">
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) => {
+            const code = next as LanguageCode | typeof AUTO
+            setValue(code)
+            setLanguage(code)
+          }}
+        >
+          <DropdownMenuRadioItem value={AUTO}>
+            {t("sidebar.languageAuto")}
+          </DropdownMenuRadioItem>
+          {LANGUAGES.map((l) => (
+            <DropdownMenuRadioItem key={l.code} value={l.code} lang={l.code}>
+              {l.name}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 /** Pick light, dark, or the system theme. */
 function ThemeMenu() {
+  const { t } = useTranslation()
   const { theme, setTheme } = useTheme()
-  const current = THEMES.find((t) => t.value === theme)
+  const current = THEMES.find((th) => th.value === theme)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="w-full justify-start">
           <SunMoonIcon />
-          Theme
+          {t("sidebar.theme")}
           <span className="ml-auto text-xs text-muted-foreground">
-            {current?.label}
+            {current && t(current.label)}
           </span>
         </Button>
       </DropdownMenuTrigger>
@@ -255,10 +316,10 @@ function ThemeMenu() {
           value={theme}
           onValueChange={(value) => setTheme(value as Theme)}
         >
-          {THEMES.map((t) => (
-            <DropdownMenuRadioItem key={t.value} value={t.value}>
-              {t.icon}
-              {t.label}
+          {THEMES.map((th) => (
+            <DropdownMenuRadioItem key={th.value} value={th.value}>
+              {th.icon}
+              {t(th.label)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -284,13 +345,14 @@ function SidebarSection({
   onRename: (agent: Agent) => void
   onDelete: (agent: Agent) => void
 }) {
+  const { t } = useTranslation()
   const info = ROLE_INFO[role]
   return (
     <section className="flex flex-col gap-0.5" aria-label={info.plural}>
       <div className="group/section flex items-center">
         <p
           className="flex-1 px-2 py-1 text-xs font-medium text-muted-foreground"
-          title={info.note}
+          title={roleNote(role)}
         >
           {info.plural}
         </p>
@@ -298,15 +360,17 @@ function SidebarSection({
           variant="ghost"
           size="icon-sm"
           className="mr-0.5 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-          aria-label={`New ${info.label.toLowerCase()}`}
-          title={`New ${info.label.toLowerCase()}`}
+          aria-label={t("sidebar.newRole", { role: info.label })}
+          title={t("sidebar.newRole", { role: info.label })}
           onClick={() => onCreate(role)}
         >
           <PlusIcon />
         </Button>
       </div>
       {agents.length === 0 && (
-        <p className="px-2 py-1 text-sm text-muted-foreground">None yet</p>
+        <p className="px-2 py-1 text-sm text-muted-foreground">
+          {t("common.noneYet")}
+        </p>
       )}
       {agents.map((agent) => (
         <SidebarItem
@@ -335,6 +399,7 @@ function SidebarItem({
   onRename: (agent: Agent) => void
   onDelete: (agent: Agent) => void
 }) {
+  const { t } = useTranslation()
   const harness = agent.harness
   return (
     <div
@@ -370,7 +435,9 @@ function SidebarItem({
             aria-label={intervalLabel(agent.schedule.every_minutes)}
           >
             <title>
-              Scheduled runs: {intervalLabel(agent.schedule.every_minutes)}
+              {t("sidebar.scheduledRuns", {
+                interval: intervalLabel(agent.schedule.every_minutes),
+              })}
             </title>
           </TimerIcon>
         )}
@@ -381,8 +448,8 @@ function SidebarItem({
             variant="ghost"
             size="icon-sm"
             className="mr-0.5 shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
-            aria-label={`Actions for ${agent.name}`}
-            title="Rename or delete"
+            aria-label={t("sidebar.actionsFor", { name: agent.name })}
+            title={t("sidebar.renameOrDelete")}
           >
             <EllipsisIcon />
           </Button>
@@ -390,14 +457,14 @@ function SidebarItem({
         <DropdownMenuContent align="start">
           <DropdownMenuItem onSelect={() => onRename(agent)}>
             <PencilIcon />
-            Rename
+            {t("common.rename")}
           </DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"
             onSelect={() => onDelete(agent)}
           >
             <Trash2Icon />
-            Delete
+            {t("common.delete")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

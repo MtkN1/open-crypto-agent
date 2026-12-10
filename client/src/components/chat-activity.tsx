@@ -14,10 +14,12 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import { CopyButton } from "@/components/copy-button"
 import { Spinner } from "@/components/ui/spinner"
 import type { ChatMessage, ToolCall } from "@/lib/api"
+import i18n from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** True for the chat items this file shows: thinking and tool calls. */
@@ -100,7 +102,9 @@ function pretty(text: string): string {
       return [
         record.stdout.trimEnd(),
         stderr.trimEnd(),
-        typeof code === "number" && code !== 0 ? `exit code ${code}` : "",
+        typeof code === "number" && code !== 0
+          ? i18n.t("activity.exitCode", { code })
+          : "",
       ]
         .filter(Boolean)
         .join("\n")
@@ -113,10 +117,10 @@ function pretty(text: string): string {
 export function activitySummary(items: ChatMessage[]): string {
   const tools = items.filter((m) => m.role === "tool").length
   const thought = items.some((m) => m.role === "reasoning")
-  const used = tools === 1 ? "used 1 tool" : `used ${tools} tools`
-  if (thought && tools > 0) return `Thought, ${used}`
-  if (thought) return "Thought"
-  return used.charAt(0).toUpperCase() + used.slice(1)
+  if (thought && tools > 0)
+    return i18n.t("activity.thoughtUsedTools", { count: tools })
+  if (thought) return i18n.t("activity.thought")
+  return i18n.t("activity.usedTools", { count: tools })
 }
 
 function Row({
@@ -149,17 +153,24 @@ function Row({
   )
 }
 
-function Block({ label, text }: { label: string; text: string }) {
+function Block({
+  label,
+  copyLabel,
+  text,
+}: {
+  label: string
+  copyLabel: string
+  text: string
+}) {
+  const { t } = useTranslation()
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
         <span className="text-xs text-muted-foreground">{label}</span>
-        {text && (
-          <CopyButton text={text} label={`Copy the ${label.toLowerCase()}`} />
-        )}
+        {text && <CopyButton text={text} label={copyLabel} />}
       </div>
       <pre className="max-h-64 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap">
-        {text || "(empty)"}
+        {text || t("activity.empty")}
       </pre>
     </div>
   )
@@ -173,6 +184,7 @@ export function ToolCallRow({
   message: ChatMessage
   live?: boolean
 }) {
+  const { t } = useTranslation()
   const tool = message.tool
   if (!tool) return null
   const running = live && tool.output === null
@@ -182,12 +194,20 @@ export function ToolCallRow({
       title={toolLabel(tool.name)}
       detail={toolPreview(tool)}
     >
-      <Block label="Input" text={pretty(tool.input)} />
+      <Block
+        label={t("activity.input")}
+        copyLabel={t("activity.copyInput")}
+        text={pretty(tool.input)}
+      />
       {tool.output !== null ? (
-        <Block label="Output" text={pretty(tool.output)} />
+        <Block
+          label={t("activity.output")}
+          copyLabel={t("activity.copyOutput")}
+          text={pretty(tool.output)}
+        />
       ) : (
         <span className="text-xs text-muted-foreground">
-          {running ? "Running..." : "No output"}
+          {running ? t("activity.running") : t("activity.noOutput")}
         </span>
       )}
     </Row>
@@ -202,10 +222,11 @@ export function ReasoningRow({
   text: string
   live?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <Row
       icon={live ? <Spinner /> : <BrainIcon />}
-      title={live ? "Thinking..." : "Thought"}
+      title={live ? t("activity.thinking") : t("activity.thought")}
       open={live || undefined}
     >
       <p className="text-sm whitespace-pre-wrap text-muted-foreground">
@@ -237,6 +258,8 @@ export function ActivityGroup({
   items: ChatMessage[]
   live?: boolean
 }) {
+  // Draw again when the language changes.
+  useTranslation()
   const rows = items.map((message) => (
     <ActivityRow key={message.id} message={message} live={live} />
   ))

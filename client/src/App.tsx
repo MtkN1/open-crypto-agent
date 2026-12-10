@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { BotsDialog, isBotRunning } from "@/components/bots-dialog"
@@ -81,6 +82,7 @@ function replaceIn(list: Agent[], agent: Agent) {
 }
 
 export function App() {
+  const { t } = useTranslation()
   // `undefined` while loading.
   const [agents, setAgents] = React.useState<Agent[]>()
   const [loadError, setLoadError] = React.useState<string | null>(null)
@@ -273,7 +275,7 @@ export function App() {
   if (loadError) {
     main = (
       <div className="flex flex-1 items-center justify-center p-6 text-sm text-destructive">
-        Could not reach the app server: {loadError}
+        {t("app.serverDown", { error: loadError })}
       </div>
     )
   } else if (

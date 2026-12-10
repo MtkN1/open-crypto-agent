@@ -36,57 +36,50 @@ export type HotkeyId =
   | "lastMessage"
 
 export type Hotkey = {
+  /** Also the key of its label: `shortcuts.<id>` in client/src/locales/. */
   id: HotkeyId
-  group: "General" | "In chat"
+  group: "general" | "chat"
   /** The keys to show, one string per key. */
   keys: string[]
-  label: string
 }
 
 export const HOTKEYS: Hotkey[] = [
   {
     id: "newAgent",
-    group: "General",
+    group: "general",
     keys: [MOD, "Shift", "O"],
-    label: "New agent",
   },
   {
     id: "shortcuts",
-    group: "General",
+    group: "general",
     keys: [MOD, "/"],
-    label: "Keyboard shortcuts",
   },
   {
     id: "focusInput",
-    group: "General",
+    group: "general",
     keys: [MOD, "Shift", "L"],
-    label: "Go to the message box",
   },
   {
     id: "goToAgent",
-    group: "General",
+    group: "general",
     keys: [MOD, ALT, "1–9"],
-    label: "Open the agent at that place in the sidebar",
   },
   {
     id: "toggleSidebar",
-    group: "General",
+    group: "general",
     keys: [MOD, ALT, "["],
-    label: "Hide or show the sidebar",
   },
-  { id: "send", group: "In chat", keys: ["Enter"], label: "Send" },
+  { id: "send", group: "chat", keys: ["Enter"] },
   {
     id: "newLine",
-    group: "In chat",
+    group: "chat",
     keys: ["Shift", "Enter"],
-    label: "New line",
   },
-  { id: "stop", group: "In chat", keys: ["Esc"], label: "Stop the agent" },
+  { id: "stop", group: "chat", keys: ["Esc"] },
   {
     id: "lastMessage",
-    group: "In chat",
+    group: "chat",
     keys: ["↑"],
-    label: "Bring back your last message (empty box)",
   },
 ]
 

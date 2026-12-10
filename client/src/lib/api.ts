@@ -1,5 +1,6 @@
 // Types and calls for the FastAPI backend. See the "API" part of the
 // root README.md.
+import { agentLanguage } from "@/lib/i18n"
 
 export type Harness = {
   id: string
@@ -133,8 +134,8 @@ export function createAgent(input: {
 }): Promise<Agent> {
   return request("/api/agents", {
     method: "POST",
-    // The browser's language. A new coordinator uses it for onboarding.
-    body: JSON.stringify({ ...input, language: navigator.language }),
+    // The person's language. A new coordinator uses it for onboarding.
+    body: JSON.stringify({ ...input, language: agentLanguage() }),
   })
 }
 

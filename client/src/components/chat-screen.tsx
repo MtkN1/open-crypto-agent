@@ -9,6 +9,7 @@ import {
   TimerIcon,
   XIcon,
 } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { Streamdown } from "streamdown"
 
 import { AgentStatusIcon } from "@/components/agent-status-icon"
@@ -64,7 +65,8 @@ import {
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
 import { hotkeyLabel, matchHotkey } from "@/lib/hotkeys"
-import { ROLE_INFO } from "@/lib/roles"
+import i18n from "@/lib/i18n"
+import { ROLE_INFO, roleNote } from "@/lib/roles"
 import { isScheduled } from "@/lib/scheduled"
 import { isWorking, statusLabel } from "@/lib/status"
 import { cn } from "@/lib/utils"
@@ -123,9 +125,11 @@ function useElapsed(since: number | null): number {
 
 /** For example "8s" or "2m 05s". */
 export function durationLabel(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`
+  if (seconds < 60) return i18n.t("chat.seconds", { s: seconds })
+  return i18n.t("chat.minutesSeconds", {
+    m: Math.floor(seconds / 60),
+    s: String(seconds % 60).padStart(2, "0"),
+  })
 }
 
 /**
@@ -150,6 +154,7 @@ export function ChatScreen({
   /** Show the sidebar: the column on wide screens, else the sheet. */
   onOpenSidebar: (wide: boolean) => void
 }) {
+  const { t } = useTranslation()
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
   const [thinking, setThinking] = React.useState("")
@@ -322,7 +327,12 @@ export function ChatScreen({
     try {
       onChange(await updateAgent(id, changes))
     } catch (e) {
-      setError(`Could not change the ${what}: ${(e as Error).message}`)
+      setError(
+        t("chat.saveFailed", {
+          what: t(SETTING_NAMES[what]),
+          error: (e as Error).message,
+        })
+      )
     } finally {
       setSaving(null)
     }
@@ -366,14 +376,14 @@ export function ChatScreen({
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
               {!ready && <NoCoordinator onCreate={onCreate} />}
               {ready && history.state === "loading" && (
-                <div className="m-auto" aria-label="Loading the chat">
+                <div className="m-auto" aria-label={t("chat.loading")}>
                   <Spinner />
                 </div>
               )}
               {ready && history.state === "failed" && (
                 <div className="m-auto flex flex-col items-center gap-3 text-center text-sm">
                   <p className="text-destructive">
-                    Could not load the chat: {history.error}
+                    {t("chat.loadFailed", { error: history.error })}
                   </p>
                   <Button
                     variant="outline"
@@ -383,7 +393,7 @@ export function ChatScreen({
                       if (id !== null) loadHistory(id)
                     }}
                   >
-                    Try again
+                    {t("common.tryAgain")}
                   </Button>
                 </div>
               )}
@@ -447,7 +457,9 @@ export function ChatScreen({
                       <Spinner />
                     </MarkerIcon>
                     <MarkerContent>
-                      {status === "launching" ? "Starting" : "Working"}...{" "}
+                      {status === "launching"
+                        ? t("chat.starting")
+                        : t("chat.working")}{" "}
                       <span className="tabular-nums">
                         {durationLabel(elapsed)}
                       </span>
@@ -466,7 +478,7 @@ export function ChatScreen({
             <MarkerIcon>
               <Spinner />
             </MarkerIcon>
-            <MarkerContent>Reconnecting...</MarkerContent>
+            <MarkerContent>{t("chat.reconnecting")}</MarkerContent>
           </Marker>
         )}
         {error && (
@@ -478,8 +490,8 @@ export function ChatScreen({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Dismiss the error"
-              title="Dismiss"
+              aria-label={t("chat.dismissError")}
+              title={t("common.dismiss")}
               onClick={() => setError(null)}
             >
               <XIcon />
@@ -496,8 +508,8 @@ export function ChatScreen({
           disabled={!ready}
           placeholder={
             agent
-              ? `Message the ${ROLE_INFO[agent.role].label.toLowerCase()}...`
-              : "Create a coordinator to start chatting"
+              ? t("chat.placeholder", { role: ROLE_INFO[agent.role].label })
+              : t("chat.placeholderNone")
           }
           controls={
             agent && (
@@ -513,29 +525,28 @@ export function ChatScreen({
 
 /** A chat with no messages yet: who the agent is and what it does. */
 function EmptyChat({ agent }: { agent: Agent | null }) {
+  const { t } = useTranslation()
   if (!agent) return null
   return (
     <div className="m-auto flex max-w-sm flex-col items-center gap-1 text-center">
       <h2 className="text-lg font-medium break-all">{agent.name}</h2>
-      <p className="text-sm text-muted-foreground">
-        {ROLE_INFO[agent.role].note}.
-      </p>
-      <p className="text-sm text-muted-foreground">Send a message to start.</p>
+      <p className="text-sm text-muted-foreground">{roleNote(agent.role)}</p>
+      <p className="text-sm text-muted-foreground">{t("chat.emptyStart")}</p>
     </div>
   )
 }
 
 function NoCoordinator({ onCreate }: { onCreate: () => void }) {
+  const { t } = useTranslation()
   return (
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
-      <h2 className="text-lg font-medium">No coordinators yet</h2>
+      <h2 className="text-lg font-medium">{t("chat.noCoordinatorTitle")}</h2>
       <p className="text-sm text-muted-foreground">
-        A coordinator is the main agent you chat with. Create one to start
-        chatting. You can have many, each on its own harness.
+        {t("chat.noCoordinatorText")}
       </p>
       <Button onClick={onCreate}>
         <PlusIcon />
-        New coordinator
+        {t("chat.newCoordinator")}
       </Button>
     </div>
   )
@@ -543,6 +554,12 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
 
 /** What a setting changes. The name is for error messages. */
 type Setting = "model" | "effort" | "schedule"
+
+const SETTING_NAMES = {
+  model: "chat.settingModel",
+  effort: "chat.settingEffort",
+  schedule: "chat.settingSchedule",
+} as const satisfies Record<Setting, string>
 
 type SaveSetting = (changes: AgentChanges, what: Setting) => Promise<void>
 
@@ -557,6 +574,7 @@ function SidebarButtons({
   collapsed: boolean
   onOpen: (wide: boolean) => void
 }) {
+  const { t } = useTranslation()
   return (
     <>
       <Button
@@ -564,8 +582,8 @@ function SidebarButtons({
         size="icon-sm"
         className="-ml-1.5 md:hidden"
         data-sidebar-trigger
-        aria-label="Open the agent list"
-        title="Open the agent list"
+        aria-label={t("sidebar.openList")}
+        title={t("sidebar.openList")}
         onClick={() => onOpen(false)}
       >
         <MenuIcon />
@@ -575,8 +593,10 @@ function SidebarButtons({
           variant="ghost"
           size="icon-sm"
           className="-ml-1.5 hidden md:inline-flex"
-          aria-label="Show the sidebar"
-          title={`Show the sidebar (${hotkeyLabel("toggleSidebar")})`}
+          aria-label={t("sidebar.show")}
+          title={t("sidebar.showWithKey", {
+            key: hotkeyLabel("toggleSidebar"),
+          })}
           onClick={() => onOpen(true)}
         >
           <PanelLeftOpenIcon />
@@ -600,12 +620,15 @@ function Header({
   /** The buttons that open the sidebar. */
   menu: React.ReactNode
 }) {
+  const { t } = useTranslation()
   if (!agent) {
     return (
       <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
         {menu}
-        <h1 className="font-medium">Coordinator</h1>
-        <span className="text-sm text-muted-foreground">None yet</span>
+        <h1 className="font-medium">{ROLE_INFO.coordinator.label}</h1>
+        <span className="text-sm text-muted-foreground">
+          {t("common.noneYet")}
+        </span>
       </header>
     )
   }
@@ -661,6 +684,7 @@ function ModelControls({
   saving: Setting | null
   onSave: SaveSetting
 }) {
+  const { t } = useTranslation()
   const [models, setModels] = React.useState<Model[]>([])
   const [harness, setHarness] = React.useState<Harness>()
 
@@ -705,11 +729,17 @@ function ModelControls({
         }
         disabled={saving === "model"}
       >
-        <SelectTrigger size="sm" aria-label="Model" className={trigger}>
+        <SelectTrigger
+          size="sm"
+          aria-label={t("chat.model")}
+          className={trigger}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" side="top" align="start">
-          <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+          <SelectItem value={DEFAULT_MODEL}>
+            {t("chat.harnessDefault")}
+          </SelectItem>
           {options.map((m) => (
             <SelectItem key={m.id} value={m.id}>
               {m.name}
@@ -730,16 +760,18 @@ function ModelControls({
         >
           <SelectTrigger
             size="sm"
-            aria-label="Reasoning effort"
+            aria-label={t("chat.effort")}
             className={trigger}
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" side="top" align="start">
-            <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
+            <SelectItem value={DEFAULT_EFFORT}>
+              {t("chat.defaultEffort")}
+            </SelectItem>
             {efforts.map((e) => (
               <SelectItem key={e} value={e}>
-                {effortLabel(e)} effort
+                {t("chat.effortLevel", { effort: effortLabel(e) })}
               </SelectItem>
             ))}
           </SelectContent>
@@ -753,7 +785,7 @@ function ModelControls({
 function timeLabel(seconds: number): string {
   const date = new Date(seconds * 1000)
   const today = new Date().toDateString() === date.toDateString()
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(i18n.language, {
     ...(today ? {} : { month: "short", day: "numeric" }),
     hour: "numeric",
     minute: "2-digit",
@@ -815,7 +847,7 @@ function ChatItem({
           <TimerIcon />
         </MarkerIcon>
         <MarkerContent>
-          Scheduled run
+          {i18n.t("chat.scheduledRun")}
           {message.created_at !== null && ` · ${timeLabel(message.created_at)}`}
         </MarkerContent>
       </Marker>
@@ -865,9 +897,15 @@ function UsageLabel({ usage }: { usage: Usage }) {
   if (used !== null && size) {
     const percent = Math.round((used / size) * 100)
     short = `${percent}%`
-    parts.push(`Context ${tokens(used)} / ${tokens(size)} (${percent}%)`)
+    parts.push(
+      i18n.t("chat.contextOf", {
+        used: tokens(used),
+        size: tokens(size),
+        percent: short,
+      })
+    )
   } else if (used !== null) {
-    parts.push(`Context ${tokens(used)}`)
+    parts.push(i18n.t("chat.context", { used: tokens(used) }))
   }
   if (cost !== null) parts.push(`$${cost.toFixed(2)}`)
   if (parts.length === 0) return null
@@ -876,7 +914,7 @@ function UsageLabel({ usage }: { usage: Usage }) {
     <span
       className="text-xs whitespace-nowrap text-muted-foreground tabular-nums"
       data-testid="usage"
-      title={`${full}. Context window used by the last turn, and the cost of this chat.`}
+      title={i18n.t("chat.usageTitle", { usage: full })}
     >
       <span className="hidden sm:inline">{full}</span>
       {short !== null && <span className="sm:hidden">{short}</span>}
@@ -932,6 +970,7 @@ function PromptInput({
   /** Shown at the bottom right, before the buttons, like the context use. */
   footer?: React.ReactNode
 }) {
+  const { t } = useTranslation()
   const [stopping, setStopping] = React.useState(false)
   const [text, setTextState] = React.useState(() => readDraft(draftKey))
   const [sending, setSending] = React.useState(false)
@@ -992,7 +1031,7 @@ function PromptInput({
             }
           }}
           placeholder={placeholder}
-          aria-label="Message"
+          aria-label={t("chat.message")}
         />
         <InputGroupAddon align="block-end" className="gap-2">
           {controls}
@@ -1005,8 +1044,8 @@ function PromptInput({
                 size="icon-sm"
                 className="rounded-full"
                 disabled={stopping}
-                aria-label="Stop"
-                title="Stop the agent (Esc)"
+                aria-label={t("chat.stop")}
+                title={t("chat.stopWithKey")}
                 onClick={() => {
                   setStopping(true)
                   void onStop().finally(() => setStopping(false))
@@ -1025,7 +1064,7 @@ function PromptInput({
               size="icon-sm"
               className="rounded-full"
               disabled={!canSend}
-              aria-label="Send"
+              aria-label={t("chat.send")}
             >
               {sending ? <Spinner /> : <ArrowUpIcon />}
             </InputGroupButton>

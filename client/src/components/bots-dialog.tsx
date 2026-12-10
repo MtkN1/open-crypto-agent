@@ -6,6 +6,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -57,16 +58,13 @@ export function BotsDialog({
   /** Called with the new list after each load or change. */
   onChange?: (bots: Bot[]) => void
 }) {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Bots</DialogTitle>
-          <DialogDescription>
-            Programs that agents keep running on this machine, like trading
-            bots. A bot you stop here stays stopped until you or an agent starts
-            it again.
-          </DialogDescription>
+          <DialogTitle>{t("bots.title")}</DialogTitle>
+          <DialogDescription>{t("bots.description")}</DialogDescription>
         </DialogHeader>
         {open && <BotsBody onChange={onChange} />}
       </DialogContent>
@@ -75,6 +73,7 @@ export function BotsDialog({
 }
 
 function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
+  const { t } = useTranslation()
   // `undefined` while loading.
   const [bots, setBots] = React.useState<Bot[]>()
   const [error, setError] = React.useState<string | null>(null)
@@ -132,9 +131,7 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
         </div>
       )}
       {bots?.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          No bots yet. Agents start bots when a strategy goes live.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("bots.empty")}</p>
       )}
       {bots?.map((bot) => (
         <div key={bot.name} className="flex flex-col rounded-md border text-sm">
@@ -170,14 +167,14 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
                   size="sm"
                   onClick={() => act(bot.name, () => deleteBot(bot.name))}
                 >
-                  Remove
+                  {t("bots.remove")}
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => setConfirming(null)}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
               </>
             ) : (
@@ -185,8 +182,8 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={`Log of ${bot.name}`}
-                  title="Show the log"
+                  aria-label={t("bots.logOf", { name: bot.name })}
+                  title={t("bots.showLog")}
                   aria-pressed={logFor === bot.name}
                   className={cn(logFor === bot.name && "bg-muted")}
                   onClick={() =>
@@ -202,7 +199,7 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
                     onClick={() => act(bot.name, () => stopBot(bot.name))}
                   >
                     <SquareIcon />
-                    Stop
+                    {t("bots.stop")}
                   </Button>
                 ) : (
                   <Button
@@ -211,14 +208,14 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
                     onClick={() => act(bot.name, () => restartBot(bot.name))}
                   >
                     <PlayIcon />
-                    Start
+                    {t("bots.start")}
                   </Button>
                 )}
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={`Remove ${bot.name}`}
-                  title="Stop and remove from the list"
+                  aria-label={t("bots.removeName", { name: bot.name })}
+                  title={t("bots.removeTitle")}
                   onClick={() => setConfirming(bot.name)}
                 >
                   <Trash2Icon />
@@ -249,6 +246,7 @@ function BotStatusDot({ status }: { status: string }) {
 
 /** The end of a bot log, newest line at the bottom. */
 function BotLog({ name }: { name: string }) {
+  const { t } = useTranslation()
   // `undefined` while loading.
   const [lines, setLines] = React.useState<string[]>()
   const [error, setError] = React.useState<string | null>(null)
@@ -286,12 +284,12 @@ function BotLog({ name }: { name: string }) {
   return (
     <div className="flex flex-col gap-1 border-t px-3 py-2">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>Last {LOG_LINES} lines. Secret values show as ***.</span>
+        <span>{t("bots.logLines", { count: LOG_LINES })}</span>
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Load the log again"
-          title="Load the log again"
+          aria-label={t("bots.reloadLog")}
+          title={t("bots.reloadLog")}
           disabled={loading}
           onClick={reload}
         >
@@ -300,7 +298,7 @@ function BotLog({ name }: { name: string }) {
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
       {lines?.length === 0 && (
-        <p className="text-xs text-muted-foreground">The log is empty.</p>
+        <p className="text-xs text-muted-foreground">{t("bots.logEmpty")}</p>
       )}
       {lines && lines.length > 0 && (
         <pre
