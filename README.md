@@ -59,7 +59,7 @@ because the app pushes in the background. If you use `gh`, run
 From the `open-crypto-agent` folder:
 
 ```sh
-mise run start ~/crypto-agent
+mise run up ~/crypto-agent
 ```
 
 Then open http://localhost:8000 and create a coordinator. It asks you a few
@@ -70,6 +70,18 @@ them to your workspace repository. It never pushes saved secret values
 (see "Secrets, bots, and backups").
 
 To stop everything, run `mise run stop`.
+
+### 5. Update
+
+From the `open-crypto-agent` folder:
+
+```sh
+mise run up
+```
+
+That is all. `up` remembers your workspace and `--host`, so you give them
+only the first time. You can run it at any time: it does only what is
+needed (see "Update with `mise run up`").
 
 Without GitHub, you can also use an empty local folder
 (`mkdir ~/crypto-agent`). The app makes it a Git repository, but it does
@@ -131,13 +143,55 @@ goes in `knowledge/`, `knowledge/ideas/`, `strategies/`, and `agents/` (your own
 how agents work together through these files. You can read and change the
 files by hand too.
 
+### Update with `mise run up`
+
+`mise run up` works like `docker compose up --build`. Run it again at any
+time, and it ends in the same state:
+
+```sh
+mise run up ~/crypto-agent          # the first time
+mise run up                         # after that: update and start
+gh pr checkout 35 && mise run up    # try a pull request
+```
+
+Write `mise run up`, not `mise up`: `mise up` is `mise upgrade`.
+
+Each time, `up`:
+
+1. runs `git pull --ff-only`, but only on a branch with an upstream and no
+   local changes. This works on `main`, and on a branch from
+   `gh pr checkout`. Otherwise it says why and goes on with the code you
+   have. `--no-pull` skips it. After a pull, it goes on in a new process,
+   so the new code does the rest.
+2. installs the Python and Node.js packages, and builds the web client
+   only if the files of the web client changed.
+3. starts Omnigent if it does not run. **It never stops Omnigent**,
+   because stopping the Omnigent host ends the turns of running agents.
+   If an Omnigent that this app did not start already runs on port 6767
+   (for example from `omnigent start`), `up` uses it, and never starts or
+   stops it. If its version is not the one in `pyproject.toml`, `up`
+   prints a warning.
+4. restarts the app only if something changed: the commit, local
+   changes, the workspace, or `--host`. Otherwise it prints "up to date".
+   Bots keep running, and so do the turns of agents.
+
+`up` keeps the workspace, the host, and the commit of the app in
+`launch.json` in the app's config folder (see "Secrets, bots, and
+backups"). Give another workspace or `--host` to change them.
+
+`mise run up --restart-omnigent` restarts Omnigent too (only an Omnigent
+that this app started). It stops the app, waits until no agent is in the
+middle of a turn (up to 10 minutes), restarts Omnigent, and starts the app.
+Add `--force` to not wait.
+
 ### Start and stop with mise
 
 See "Get started" for the first setup. Then, from the `open-crypto-agent`
 folder:
 
 ```sh
-mise run start ~/crypto-agent   # start everything
+mise run up ~/crypto-agent      # update and start everything
+mise run start ~/crypto-agent   # start everything, without `git pull`
 ```
 
 Then open http://localhost:8000.
@@ -149,7 +203,8 @@ pitchfork logs app              # app logs (also: omnigent, omnigent-host, web)
 ```
 
 `mise run start` installs the Python and Node.js packages, builds the web
-client (`pnpm build`), then starts three pitchfork daemons:
+client (`pnpm build`), then starts three pitchfork daemons (`mise run up`
+starts the same ones):
 
 | Daemon | What it runs |
 | --- | --- |
@@ -161,8 +216,9 @@ The Omnigent daemons are in `pitchfork.toml`. The app needs the workspace,
 so the task starts it with `pitchfork run`
 (see `server/src/open_crypto_agent/launch.py`).
 
-If you already started Omnigent with `omnigent start`, run
-`uv run omnigent stop` first. Otherwise port 6767 is already in use.
+If you already started Omnigent with `omnigent start`, `mise run up` uses
+it. `mise run start` does not: run `uv run omnigent stop` first, or port
+6767 is already in use.
 
 ### Open the app from another machine
 
@@ -170,7 +226,7 @@ By default, the app listens only on this machine (`127.0.0.1`). To open it
 from another machine:
 
 ```sh
-mise run start ~/crypto-agent --host 0.0.0.0
+mise run up ~/crypto-agent --host 0.0.0.0
 ```
 
 Then open `http://<this machine's address>:8000`.
@@ -278,10 +334,10 @@ and they keep their chat:
 | MCP tools (`mcp_tools.py`), or a role now gets the MCP server | On its next turn. Omnigent tells Claude Code that the tool list changed |
 | `AGENTS.md`, `WORKSPACE.md`, `OPERATIONS.md` | The next time its harness starts. Claude Code gets the prompt only when it starts |
 
-`mise run stop` and then `mise run start` restart the Omnigent host too,
-so both kinds of change reach the agents. If you restart only the app,
-the new tools come at once, but the new prompt waits until the Omnigent
-host restarts. When the harness starts again, Claude Code resumes the same
+`mise run up` restarts only the app, so the new tools come at once, but
+the new prompt waits until the Omnigent host restarts. To give the new
+prompt to the agents now, run `mise run up --restart-omnigent`. It waits
+until no agent is in the middle of a turn. When the harness starts again, Claude Code resumes the same
 chat (`claude --resume`), so the agent keeps its history.
 
 Installing the same files again changes nothing. The app adds a version of

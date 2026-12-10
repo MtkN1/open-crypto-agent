@@ -1,7 +1,7 @@
 """Start and stop everything with pitchfork.
 
-``mise run start``, ``mise run dev``, and ``mise run stop`` call this
-module. It works the same on Windows, macOS, and Linux.
+``mise run up``, ``mise run start``, ``mise run dev``, and ``mise run stop``
+call this module. ``up`` updates and starts everything (see ``up.py``). It works the same on Windows, macOS, and Linux.
 
 ``pitchfork.toml`` has the daemons that do not need the workspace: the
 Omnigent server, the Omnigent host, and the Vite dev server (``web``, only
@@ -9,6 +9,8 @@ for ``dev``). The app needs the workspace, so this module starts it as a
 separate pitchfork daemon with the folder on its command line.
 """
 
+import asyncio
+import importlib.metadata
 import json
 import re
 import shutil
@@ -19,7 +21,10 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from omnigent_client import OmnigentClient
 
+from open_crypto_agent import up as updates
+from open_crypto_agent.settings import config_dir
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -55,11 +60,16 @@ def ready_url(host: str) -> str:
     return f"http://{host}:{APP_PORT}/openapi.json"
 
 
-def start_commands(
-    pitchfork_bin: str, workspace: Path, *, host: str, dev: bool
-) -> list[list[str]]:
-    """Return the pitchfork commands that start everything, in order."""
-    app_command = [
+def app_run_command(pitchfork_bin: str, workspace: Path, *, host: str) -> list[str]:
+    """Return the pitchfork command that starts (or restarts) the app."""
+    return [
+        pitchfork_bin,
+        "run",
+        APP_DAEMON,
+        "--force",
+        "--http",
+        ready_url(host),
+        "--",
         sys.executable,
         "-m",
         "open_crypto_agent",
@@ -70,19 +80,16 @@ def start_commands(
         "--port",
         str(APP_PORT),
     ]
+
+
+def start_commands(
+    pitchfork_bin: str, workspace: Path, *, host: str, dev: bool
+) -> list[list[str]]:
+    """Return the pitchfork commands that start everything, in order."""
     daemons = [*OMNIGENT_DAEMONS, WEB_DAEMON] if dev else OMNIGENT_DAEMONS
     return [
         [pitchfork_bin, "start", *daemons],
-        [
-            pitchfork_bin,
-            "run",
-            APP_DAEMON,
-            "--force",
-            "--http",
-            ready_url(host),
-            "--",
-            *app_command,
-        ],
+        app_run_command(pitchfork_bin, workspace, host=host),
     ]
 
 
@@ -194,6 +201,132 @@ def web_url(pitchfork_bin: str, tries: int = 10) -> str | None:
     return None
 
 
+CLIENT_DIST = REPO_ROOT / "client" / "dist"
+WAIT_FOR_IDLE = 600
+"""Seconds ``up --restart-omnigent`` waits for running agents to finish."""
+
+
+def state_path() -> Path:
+    """Return the file where ``up`` keeps the workspace, host, and commit."""
+    return config_dir() / updates.STATE_FILE
+
+
+def say(text: str) -> None:
+    typer.echo(f"up: {text}")
+
+
+def rerun_after_pull(args: list[str]) -> int:
+    """Run ``up`` again in a new process, so it uses the code just pulled.
+
+    The new process reads the new ``mise.toml`` and ``launch.py``, and
+    ``uv run`` installs the new Python packages first.
+    """
+    uv = shutil.which("uv")
+    if uv is None:
+        msg = "uv is not installed. Run `mise install` first"
+        raise LaunchError(msg)
+    command = [uv, "run", "python", "-m", "open_crypto_agent.launch", "up", *args]
+    mise = shutil.which("mise")
+    if mise is not None:
+        # New tool versions (Node.js, pnpm, ...) from the new mise.toml.
+        subprocess.run([mise, "install"], cwd=REPO_ROOT, check=False)  # noqa: S603
+        command = [mise, "exec", "--", *command]
+    return subprocess.run(command, cwd=REPO_ROOT, check=False).returncode  # noqa: S603
+
+
+def build_web() -> None:
+    """Install the Node.js packages, and build the web client if it changed."""
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
+        msg = "pnpm is not installed. Run `mise install` first"
+        raise LaunchError(msg)
+    run([[pnpm, "install", "--frozen-lockfile"]])
+    stamp = updates.build_stamp(REPO_ROOT)
+    if updates.build_is_current(CLIENT_DIST, stamp):
+        say("web client: no change, not built again")
+        return
+    run([[pnpm, "build"]])
+    updates.write_build_stamp(CLIENT_DIST, stamp)
+    say("web client: built")
+
+
+async def _busy_sessions(url: str) -> int:
+    async with OmnigentClient(base_url=url) as client:
+        sessions = await client.sessions.list(limit=1000)
+    return sum(
+        1 for s in sessions if not s.archived and s.status in updates.BUSY_STATUSES
+    )
+
+
+def wait_until_idle(timeout: int, url: str = updates.OMNIGENT_URL) -> None:
+    """Wait until no agent is in the middle of a turn, up to ``timeout``.
+
+    Stopping the Omnigent host ends the turns that run, so wait for them.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            busy = asyncio.run(_busy_sessions(url))
+        except Exception as error:  # noqa: BLE001 - Any error: do not wait.
+            say(f"could not read the agents ({error}), so not waiting")
+            return
+        if busy == 0:
+            return
+        if time.monotonic() >= deadline:
+            msg = (
+                f"{busy} agent(s) still run after {timeout} seconds. Try again "
+                "later, or add --force to restart Omnigent now"
+            )
+            raise LaunchError(msg)
+        say(f"waiting for {busy} agent(s) to finish their turn...")
+        time.sleep(5)
+
+
+def ensure_omnigent(
+    pitchfork_bin: str, *, restart: bool, force: bool
+) -> tuple[str, bool]:
+    """Start Omnigent if nothing runs. Return who runs it, and if it restarted.
+
+    Who runs it is ``"pitchfork"`` (we started it) or ``"other"`` (it was
+    already on port 6767, for example from ``omnigent start``). Omnigent is
+    never stopped, unless ``restart`` asks for it.
+    """
+    ours = daemon_status(pitchfork_bin, OMNIGENT_DAEMONS[0]) == "running"
+    if not ours and updates.omnigent_is_up():
+        if restart:
+            msg = (
+                "Omnigent on port 6767 was not started by this app, so it "
+                "cannot restart it. Restart it yourself"
+            )
+            raise LaunchError(msg)
+        return "other", False
+    restarted = False
+    if restart and ours:
+        if has_process(pitchfork_bin, APP_DAEMON):
+            # No new scheduled runs or MCP calls while we wait.
+            run([[pitchfork_bin, "stop", APP_DAEMON]])
+        if not force:
+            wait_until_idle(WAIT_FOR_IDLE)
+        run(stop_commands(pitchfork_bin, list(reversed(OMNIGENT_DAEMONS))))
+        restarted = True
+    run([[pitchfork_bin, "start", *OMNIGENT_DAEMONS]])
+    check_running(pitchfork_bin, OMNIGENT_DAEMONS)
+    return "pitchfork", restarted
+
+
+def check_omnigent_version(owner: str) -> None:
+    """Warn when the Omnigent that runs is not the version this app needs."""
+    running = updates.omnigent_version()
+    wanted = importlib.metadata.version("omnigent")
+    if running is None or running == wanted:
+        return
+    if owner == "pitchfork":
+        hint = "Run `mise run up --restart-omnigent` to restart it."
+    else:
+        hint = "Update the Omnigent you run yourself to this version."
+    say(f"warning: Omnigent {running} runs, but this app needs {wanted}. {hint}")
+
+
 cli = typer.Typer(
     help="Start and stop Open Crypto Agent.",
     add_completion=False,
@@ -216,6 +349,9 @@ def _start(workspace: str, *, host: str, dev: bool) -> None:
         pitchfork_bin = pitchfork()
         run(start_commands(pitchfork_bin, folder, host=host, dev=dev))
         check_running(pitchfork_bin, started_daemons(dev=dev))
+        # Remember the folder and the host for `mise run up`. No commit, so
+        # the next `up` restarts the app once.
+        updates.save_state(state_path(), updates.State(str(folder), host))
         url = web_url(pitchfork_bin) if dev else None
     except (WorkspaceError, LaunchError) as error:
         typer.echo(f"error: {error}", err=True)
@@ -244,6 +380,119 @@ def start(workspace: WorkspaceArg, host: HostOption = DEFAULT_HOST) -> None:
 def dev(workspace: WorkspaceArg, host: HostOption = DEFAULT_HOST) -> None:
     """Start everything, with the Vite dev server for the web client."""
     _start(workspace, host=host, dev=True)
+
+
+@cli.command()
+def up(
+    workspace: Annotated[
+        str | None,
+        typer.Argument(
+            help="The folder where all agents work. Needed only the first "
+            "time; after that, up uses the last one."
+        ),
+    ] = None,
+    host: Annotated[
+        str | None,
+        typer.Option(
+            help="The address the app listens on, like 0.0.0.0. Without it, "
+            "up uses the last one (127.0.0.1 the first time)."
+        ),
+    ] = None,
+    *,
+    pull: Annotated[
+        bool, typer.Option(help="Get the new code with `git pull --ff-only`.")
+    ] = True,
+    restart_omnigent: Annotated[
+        bool,
+        typer.Option(
+            help="Restart Omnigent too. It waits until no agent is in the "
+            "middle of a turn."
+        ),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(help="With --restart-omnigent: do not wait for agents."),
+    ] = False,
+) -> None:
+    """Update and start everything. Run it again at any time.
+
+    It pulls the new code, installs packages, builds the web client if it
+    changed, starts Omnigent if it does not run, and restarts the app only
+    if something changed. It never stops Omnigent on its own.
+    """
+    try:
+        if pull:
+            reason = updates.pull_skip_reason(REPO_ROOT)
+            if reason is not None:
+                say(f"not pulling: {reason}")
+            else:
+                moved, message = updates.pull(REPO_ROOT)
+                say(message)
+                if moved:
+                    args = [*([workspace] if workspace else [])]
+                    if host is not None:
+                        args += ["--host", host]
+                    if restart_omnigent:
+                        args.append("--restart-omnigent")
+                    if force:
+                        args.append("--force")
+                    raise typer.Exit(rerun_after_pull([*args, "--no-pull"]))
+        _up(workspace, host, restart_omnigent=restart_omnigent, force=force)
+    except (WorkspaceError, LaunchError) as error:
+        typer.echo(f"error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+
+def _up(
+    workspace: str | None, host: str | None, *, restart_omnigent: bool, force: bool
+) -> None:
+    path = state_path()
+    state = updates.load_state(path)
+    if workspace is None and state is None:
+        msg = (
+            "give the workspace the first time, like "
+            "`mise run up ~/crypto-agent`. After that, up remembers it"
+        )
+        raise LaunchError(msg)
+    folder = resolve_workspace(workspace or (state.workspace if state else ""))
+    host = host or (state.host if state else DEFAULT_HOST)
+    pitchfork_bin = pitchfork()
+
+    build_web()
+    owner, restarted = ensure_omnigent(
+        pitchfork_bin, restart=restart_omnigent, force=force
+    )
+    say(
+        "Omnigent: restarted"
+        if restarted
+        else "Omnigent: running, not restarted"
+        if owner == "pitchfork"
+        else "Omnigent: using the one already on port 6767, not started by this app"
+    )
+    check_omnigent_version(owner)
+
+    commit = None if updates.has_changes(REPO_ROOT) else updates.head(REPO_ROOT)
+    reason = updates.restart_reason(
+        state,
+        running=daemon_status(pitchfork_bin, APP_DAEMON) == "running",
+        workspace=str(folder),
+        host=host,
+        commit=commit,
+    )
+    if reason is None and not restarted:
+        say("app: up to date, not restarted")
+    else:
+        run([app_run_command(pitchfork_bin, folder, host=host)])
+        check_running(pitchfork_bin, [APP_DAEMON])
+        say(f"app: started ({reason or 'Omnigent restarted'})")
+    updates.save_state(path, updates.State(str(folder), host, commit))
+
+    shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104
+    typer.echo("")
+    typer.echo(f"Workspace:  {folder}")
+    typer.echo(f"Open:       http://{shown}:{APP_PORT}")
+    typer.echo("Logs:       pitchfork logs app (or omnigent, omnigent-host)")
+    typer.echo("Update:     mise run up")
 
 
 @cli.command()
