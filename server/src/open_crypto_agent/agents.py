@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
     from pathlib import Path
 
+    import httpx
     from omnigent_client import OmnigentClient
 
 ROLES = ("coordinator", "research", "worker")
@@ -282,6 +283,19 @@ type ChatEvent = (
     | StatusChanged
     | KeepAlive
 )
+
+
+@dataclass(frozen=True)
+class Transports:
+    """Where the Omnigent requests go. ``None`` is the network.
+
+    ``client`` is for ``OmnigentClient`` (``httpx``), ``direct`` for the
+    routes the app calls itself (``httpx2``). Tests use these to talk to an
+    emulator instead of a real server.
+    """
+
+    client: httpx.AsyncBaseTransport | None = None
+    direct: httpx2.AsyncBaseTransport | None = None
 
 
 class AgentError(Exception):

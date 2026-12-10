@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import json
 from http import HTTPStatus
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastapi.testclient import TestClient
 from open_crypto_agent.agents import AgentError, AgentInfo, Harness
-from open_crypto_agent.app import app
 from open_crypto_agent.mcp_tools import (
     Limits,
     build_mcp,
@@ -16,7 +14,10 @@ from open_crypto_agent.mcp_tools import (
     pick_harness,
     tools_version,
 )
-from test_app import FakeAgents, info
+from test_app import FakeAgents, Started, info
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.anyio
 
@@ -64,11 +65,9 @@ def result_data(result: dict[str, Any]) -> Any:  # noqa: ANN401
 
 
 def client_with(agents: FakeAgents, *, max_workers: int = 5) -> TestClient:
-    app.state.agents = agents
-    app.state.max_workers = max_workers
     # The MCP server only takes requests for 127.0.0.1 or localhost, to
     # block DNS rebinding.
-    return TestClient(app, base_url="http://127.0.0.1:8000")
+    return Started(agents, max_workers=max_workers)
 
 
 def test_mcp_url_is_always_local() -> None:
@@ -225,8 +224,7 @@ def test_build_mcp_names_the_server() -> None:
 
 
 def test_other_hosts_are_refused() -> None:
-    app.state.agents = Agents()
-    with TestClient(app, base_url="http://evil.example") as client:
+    with Started(Agents(), base_url="http://evil.example") as client:
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
         response = client.post("/mcp/", json=body, headers=HEADERS)
     assert response.status_code == HTTPStatus.MISDIRECTED_REQUEST

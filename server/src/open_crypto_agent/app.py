@@ -4,13 +4,14 @@ import asyncio
 import ipaddress
 import json
 import logging
+import time
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import httpx2
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from omnigent_client import OmnigentClient, OmnigentError
 from pydantic import BaseModel, Field
@@ -31,6 +32,7 @@ from open_crypto_agent.agents import (
     StatusChanged,
     TextDelta,
     ToolOutput,
+    Transports,
     UsageChanged,
     check_role,
     default_schedule,
@@ -63,9 +65,9 @@ from open_crypto_agent.secrets_store import (
 from open_crypto_agent.settings import config_dir
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
-    from starlette.types import Receive, Scope, Send
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 DEFAULT_OMNIGENT_URL = "http://127.0.0.1:6767"
 DEFAULT_PORT = 8000
@@ -108,74 +110,121 @@ class AgentService(Protocol):
     def events(self, agent_id: str) -> AsyncIterator[ChatEvent]: ...
 
 
+@dataclass(frozen=True)
+class AppConfig:
+    """What the app needs to start.
+
+    ``config_dir`` is the folder for the secrets and the bots. ``None``
+    means :func:`~open_crypto_agent.settings.config_dir`. ``client_dist`` is
+    the built web client; ``None`` serves only the API. ``omnigent`` lets
+    tests send the Omnigent requests somewhere else, and ``clock`` lets them
+    move the time of the scheduled runs.
+    """
+
+    workspace: Path
+    port: int = DEFAULT_PORT
+    max_workers: int = DEFAULT_MAX_WORKERS
+    omnigent_url: str = DEFAULT_OMNIGENT_URL
+    agents_dir: Path = AGENTS_DIR
+    config_dir: Path | None = None
+    client_dist: Path | None = None
+    omnigent: Transports | None = None
+    clock: Callable[[], float] = time.time
+
+
+@dataclass
+class Services:
+    """What the app made when it started. The routes use these."""
+
+    config: AppConfig
+    agents: Agents
+    secrets: SecretStore
+    bots: Bots
+    scheduler: Scheduler
+    mcp_app: ASGIApp
+    last_backup: BackupResult | None = field(default=None)
+
+
+def services(request: Request) -> Services:
+    return request.app.state.services
+
+
+def create_app(config: AppConfig) -> FastAPI:
+    """Make the app. It starts its parts when it starts (see :func:`lifespan`)."""
+    app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
+    app.state.config = config
+    # The MCP tools for agents. See mcp_tools.py.
+    app.mount("/mcp", _mcp)
+    app.exception_handler(AgentError)(agent_error)
+    app.exception_handler(SecretError)(secret_error)
+    app.exception_handler(BotError)(bot_error)
+    app.exception_handler(BackupError)(backup_error)
+    app.include_router(router)
+    if config.client_dist is not None:
+        serve_client(app, config.client_dist)
+    return app
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Start the MCP tools, and connect to Omnigent.
+    """Start the parts of the app, and stop them when the app stops.
 
-    A test can set ``app.state.agents`` first; then the app does not
-    connect to Omnigent. The workspace comes from ``app.state.workspace``,
-    and the port and the worker limit from ``app.state.port`` and
-    ``app.state.max_workers``. ``python -m open_crypto_agent --workspace
-    <folder>`` sets them before the app starts.
-
-    Without a test, this also opens the secrets and the bots, makes the
-    workspace a Git repository, backs it up every
-    :data:`BACKUP_INTERVAL` seconds, wakes agents on their schedule
-    (see ``scheduler.py``), and installs the agents again, so the agents
-    that already run get the new tools and prompts of this version of the
-    app (see :meth:`Agents.update_installed`).
+    This opens the secrets and the bots, makes the workspace a Git
+    repository, connects to Omnigent, and starts the MCP tools. In the
+    background, it backs up the workspace every :data:`BACKUP_INTERVAL`
+    seconds, wakes agents on their schedule (see ``scheduler.py``), and
+    installs the agents again once, so the agents that already run get the
+    new tools and prompts of this version of the app (see
+    :meth:`Agents.update_installed`).
     """
-    max_workers = getattr(app.state, "max_workers", DEFAULT_MAX_WORKERS)
-    # A new MCP server each time the app starts: its session manager runs
-    # only once.
-    mcp = build_mcp(lambda: app.state.agents, Limits(max_workers=max_workers))
-    app.state.mcp_app = mcp.streamable_http_app()
-    app.state.mcp_version = await tools_version(mcp)
-    async with mcp.session_manager.run(), _agents(app):
-        yield
-
-
-@asynccontextmanager
-async def _agents(app: FastAPI) -> AsyncGenerator[None]:
-    if getattr(app.state, "agents", None) is not None:
-        yield
-        return
-    workspace = getattr(app.state, "workspace", None)
-    if workspace is None:
-        msg = (
-            "no workspace. Start the app with "
-            "`python -m open_crypto_agent --workspace <folder>`"
-        )
-        raise RuntimeError(msg)
-    folder = config_dir()
-    app.state.secrets = SecretStore(folder / "secrets.json")
-    app.state.bots = Bots(workspace, folder / "bots")
+    config: AppConfig = app.state.config
+    folder = config.config_dir or config_dir()
+    secrets = SecretStore(folder / "secrets.json")
+    bots = Bots(config.workspace, folder / "bots")
     try:
-        if ensure_repo(workspace):
-            log.info("made the workspace a Git repository: %s", workspace)
+        if ensure_repo(config.workspace):
+            log.info("made the workspace a Git repository: %s", config.workspace)
     except BackupError as error:
         log.warning("the workspace is not a Git repository: %s", error)
-    backups = asyncio.create_task(_back_up_often(app))
-    scheduled_runs = asyncio.create_task(
-        Scheduler(lambda: app.state.agents, agents_dir=AGENTS_DIR).run()
+    # A new MCP server each time the app starts: its session manager runs
+    # only once.
+    mcp = build_mcp(
+        lambda: app.state.services.agents, Limits(max_workers=config.max_workers)
     )
-    url = DEFAULT_OMNIGENT_URL
-    port = getattr(app.state, "port", DEFAULT_PORT)
-    async with OmnigentClient(base_url=url) as client:
+    transports = config.omnigent or Transports()
+    async with OmnigentClient(
+        base_url=config.omnigent_url, transport=transports.client
+    ) as client:
         agents = Agents(
             client,
-            base_url=url,
-            agents_dir=AGENTS_DIR,
-            workspace=str(workspace),
-            mcp_url=mcp_url(port),
-            mcp_version=app.state.mcp_version,
+            base_url=config.omnigent_url,
+            agents_dir=config.agents_dir,
+            workspace=str(config.workspace),
+            mcp_url=mcp_url(config.port),
+            mcp_version=await tools_version(mcp),
+            transport=transports.direct,
         )
-        app.state.agents = agents
-        updates = asyncio.create_task(_update_installed(agents))
+        state = Services(
+            config=config,
+            agents=agents,
+            secrets=secrets,
+            bots=bots,
+            scheduler=Scheduler(
+                lambda: agents, clock=config.clock, agents_dir=config.agents_dir
+            ),
+            mcp_app=mcp.streamable_http_app(),
+        )
+        app.state.services = state
+        tasks = [
+            asyncio.create_task(_back_up_often(state)),
+            asyncio.create_task(state.scheduler.run()),
+            asyncio.create_task(_update_installed(agents)),
+        ]
         try:
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
-            for task in (backups, scheduled_runs, updates):
+            for task in tasks:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
@@ -192,54 +241,46 @@ async def _update_installed(agents: Agents) -> None:
         log.info("installed the agents again: %s", ", ".join(names))
 
 
-async def _back_up_often(app: FastAPI) -> None:
+async def _back_up_often(state: Services) -> None:
     while True:
         await asyncio.sleep(BACKUP_INTERVAL)
         try:
             result = await asyncio.to_thread(
-                backup, app.state.workspace, app.state.secrets.hidden_values()
+                backup, state.config.workspace, state.secrets.hidden_values()
             )
         except BackupError as error:
             log.warning("backup failed: %s", error)
             continue
-        app.state.last_backup = result
+        state.last_backup = result
         log.info("backup: %s", result.message)
-
-
-app = FastAPI(title="Open Crypto Agent", lifespan=lifespan)
 
 
 async def _mcp(scope: Scope, receive: Receive, send: Send) -> None:
     """Pass ``/mcp/`` to the MCP server the app started."""
-    await scope["app"].state.mcp_app(scope, receive, send)
+    await scope["app"].state.services.mcp_app(scope, receive, send)
 
 
-# The MCP tools for agents. See mcp_tools.py.
-app.mount("/mcp", _mcp)
-
-
-@app.exception_handler(AgentError)
 async def agent_error(_request: Request, error: AgentError) -> JSONResponse:
     """Turn agent errors into HTTP errors with a readable message."""
     status = 404 if isinstance(error, NoAgentError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
-@app.exception_handler(SecretError)
 async def secret_error(_request: Request, error: SecretError) -> JSONResponse:
     status = 404 if isinstance(error, NoSecretError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
-@app.exception_handler(BotError)
 async def bot_error(_request: Request, error: BotError) -> JSONResponse:
     status = 404 if isinstance(error, NoBotError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
 
 
-@app.exception_handler(BackupError)
 async def backup_error(_request: Request, error: BackupError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": str(error)})
+
+
+router = APIRouter()
 
 
 class HarnessOut(BaseModel):
@@ -348,22 +389,22 @@ class SendOut(BaseModel):
 
 
 def _service(request: Request) -> AgentService:
-    return request.app.state.agents
+    return services(request).agents
 
 
-@app.get("/api/harnesses")
+@router.get("/api/harnesses")
 async def list_harnesses(request: Request) -> list[HarnessOut]:
     """List the harnesses you can create an agent with."""
     return [HarnessOut(**asdict(h)) for h in await _service(request).harnesses()]
 
 
-@app.get("/api/harnesses/{harness}/models")
+@router.get("/api/harnesses/{harness}/models")
 async def list_models(harness: str, request: Request) -> list[ModelOut]:
     """List the models for a harness. Empty if the harness cannot list them."""
     return [ModelOut(**asdict(m)) for m in await _service(request).models(harness)]
 
 
-@app.get("/api/agents")
+@router.get("/api/agents")
 async def list_agents(request: Request, role: str | None = None) -> list[AgentOut]:
     """List the agents, newest first. ``?role=`` keeps one role.
 
@@ -375,7 +416,7 @@ async def list_agents(request: Request, role: str | None = None) -> list[AgentOu
     return [_agent_out(a) for a in agents]
 
 
-@app.post("/api/agents", status_code=201)
+@router.post("/api/agents", status_code=201)
 async def create_agent(body: CreateIn, request: Request) -> AgentOut:
     """Create an agent with a role, a harness, a name, and maybe a model and effort.
 
@@ -395,31 +436,27 @@ async def create_agent(body: CreateIn, request: Request) -> AgentOut:
     info = await service.create(
         body.role, body.harness, body.model, body.name, body.effort, schedule=schedule
     )
-    workspace = getattr(request.app.state, "workspace", None)
-    if (
-        info.role == "coordinator"
-        and workspace is not None
-        and needs_onboarding(workspace)
-    ):
+    config = services(request).config
+    if info.role == "coordinator" and needs_onboarding(config.workspace):
         language = (
             clean_language(body.language)
             or language_from_header(request.headers.get("accept-language"))
             or DEFAULT_LANGUAGE
         )
-        guide = (AGENTS_DIR / "coordinator" / GUIDE_FILE).read_text()
+        guide = (config.agents_dir / "coordinator" / GUIDE_FILE).read_text()
         await service.send(info.id, onboarding_message(language, guide))
         # Show the agent as busy right away, so the chat waits for its answer.
         info = await service.get(info.id)
     return _agent_out(info)
 
 
-@app.get("/api/agents/{agent_id}")
+@router.get("/api/agents/{agent_id}")
 async def get_agent(agent_id: str, request: Request) -> AgentOut:
     """Return one agent."""
     return _agent_out(await _service(request).get(agent_id))
 
 
-@app.patch("/api/agents/{agent_id}")
+@router.patch("/api/agents/{agent_id}")
 async def update_agent(agent_id: str, body: UpdateIn, request: Request) -> AgentOut:
     """Rename an agent, or change its model, reasoning effort, or schedule."""
     service = _service(request)
@@ -439,26 +476,26 @@ async def update_agent(agent_id: str, body: UpdateIn, request: Request) -> Agent
     return _agent_out(info)
 
 
-@app.delete("/api/agents/{agent_id}", status_code=204)
+@router.delete("/api/agents/{agent_id}", status_code=204)
 async def delete_agent(agent_id: str, request: Request) -> None:
     """Delete an agent and its chat for good."""
     await _service(request).delete(agent_id)
 
 
-@app.get("/api/agents/{agent_id}/messages")
+@router.get("/api/agents/{agent_id}/messages")
 async def list_messages(agent_id: str, request: Request) -> list[MessageOut]:
     """Return the chat history, oldest first."""
     messages = await _service(request).messages(agent_id)
     return [MessageOut(**asdict(m)) for m in messages]
 
 
-@app.post("/api/agents/{agent_id}/messages", status_code=202)
+@router.post("/api/agents/{agent_id}/messages", status_code=202)
 async def send_message(agent_id: str, body: SendIn, request: Request) -> SendOut:
     """Send a message. The answer comes on the stream."""
     return SendOut(id=await _service(request).send(agent_id, body.text))
 
 
-@app.post("/api/agents/{agent_id}/interrupt", status_code=204)
+@router.post("/api/agents/{agent_id}/interrupt", status_code=204)
 async def interrupt(agent_id: str, request: Request) -> None:
     """Stop the turn that is going on. The status goes back to ``idle``."""
     await _service(request).interrupt(agent_id)
@@ -485,7 +522,7 @@ def _sse(event: ChatEvent) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-@app.get("/api/agents/{agent_id}/stream")
+@router.get("/api/agents/{agent_id}/stream")
 async def stream(agent_id: str, request: Request) -> StreamingResponse:
     """Stream live chat events as server-sent events.
 
@@ -559,10 +596,10 @@ class KindOut(BaseModel):
 
 
 def _secrets(request: Request) -> SecretStore:
-    return request.app.state.secrets
+    return services(request).secrets
 
 
-@app.get("/api/secret-kinds")
+@router.get("/api/secret-kinds")
 def list_secret_kinds() -> list[KindOut]:
     """List the kinds of secrets and their fields."""
     return [
@@ -575,13 +612,13 @@ def list_secret_kinds() -> list[KindOut]:
     ]
 
 
-@app.get("/api/secrets")
+@router.get("/api/secrets")
 def list_secrets(request: Request) -> list[SecretOut]:
     """List the saved secrets, without their values."""
     return [SecretOut(**asdict(s)) for s in _secrets(request).all()]
 
 
-@app.put("/api/secrets/{name}")
+@router.put("/api/secrets/{name}")
 def save_secret(name: str, body: SecretIn, request: Request) -> SecretOut:
     """Save a secret, or replace it. The values are never sent back here."""
     info = _secrets(request).set(
@@ -590,13 +627,13 @@ def save_secret(name: str, body: SecretIn, request: Request) -> SecretOut:
     return SecretOut(**asdict(info))
 
 
-@app.delete("/api/secrets/{name}", status_code=204)
+@router.delete("/api/secrets/{name}", status_code=204)
 def delete_secret(name: str, request: Request) -> None:
     """Delete a secret for good."""
     _secrets(request).delete(name)
 
 
-@app.get("/api/secrets/{name}/values")
+@router.get("/api/secrets/{name}/values")
 def read_secret(name: str, request: Request) -> SecretValuesOut:
     """Return a secret with its values. Only from this machine.
 
@@ -629,23 +666,24 @@ def _backup_out(result: BackupResult | None) -> BackupOut | None:
     return None if result is None else BackupOut(**asdict(result))
 
 
-@app.get("/api/environment")
+@router.get("/api/environment")
 def environment(request: Request) -> EnvironmentOut:
     """Return what this machine has: tools, the Git remote, the last backup."""
-    workspace = request.app.state.workspace
+    state = services(request)
+    workspace = state.config.workspace
     return EnvironmentOut(
         workspace=str(workspace),
         tools=[ToolOut(**asdict(t)) for t in find_tools()],
         git_remote=git_remote(workspace),
-        last_backup=_backup_out(getattr(request.app.state, "last_backup", None)),
+        last_backup=_backup_out(state.last_backup),
     )
 
 
-@app.post("/api/backup")
+@router.post("/api/backup")
 def back_up_now(request: Request) -> BackupOut:
     """Commit and push the workspace now."""
-    state = request.app.state
-    result = backup(state.workspace, state.secrets.hidden_values())
+    state = services(request)
+    result = backup(state.config.workspace, state.secrets.hidden_values())
     state.last_backup = result
     return BackupOut(**asdict(result))
 
@@ -663,27 +701,27 @@ class BotIn(BaseModel):
 
 
 def _bots(request: Request) -> Bots:
-    return request.app.state.bots
+    return services(request).bots
 
 
 def _bot_out(info: BotInfo) -> BotOut:
     return BotOut(**asdict(info))
 
 
-@app.get("/api/bots")
+@router.get("/api/bots")
 def list_bots(request: Request) -> list[BotOut]:
     """List the bots and their status."""
     return [_bot_out(b) for b in _bots(request).all()]
 
 
-@app.put("/api/bots/{name}")
+@router.put("/api/bots/{name}")
 def start_bot(name: str, body: BotIn, request: Request) -> BotOut:
     """Start a bot, or restart it. Only from this machine."""
     _require_local(request)
     return _bot_out(_bots(request).start(name, body.folder, body.command))
 
 
-@app.post("/api/bots/{name}/start")
+@router.post("/api/bots/{name}/start")
 def restart_bot(name: str, request: Request) -> BotOut:
     """Start a bot again with its saved folder and command.
 
@@ -693,25 +731,25 @@ def restart_bot(name: str, request: Request) -> BotOut:
     return _bot_out(_bots(request).restart(name))
 
 
-@app.post("/api/bots/{name}/stop")
+@router.post("/api/bots/{name}/stop")
 def stop_bot(name: str, request: Request) -> BotOut:
     """Stop a bot."""
     return _bot_out(_bots(request).stop(name))
 
 
-@app.delete("/api/bots/{name}", status_code=204)
+@router.delete("/api/bots/{name}", status_code=204)
 def delete_bot(name: str, request: Request) -> None:
     """Stop a bot and remove it from the list."""
     _bots(request).delete(name)
 
 
-@app.get("/api/bots/{name}/logs")
+@router.get("/api/bots/{name}/logs")
 def bot_logs(name: str, request: Request, lines: int = 200) -> list[str]:
     """Return the last lines of a bot log. Secret values are hidden."""
     return _bots(request).logs(name, max(1, min(lines, 5000)))
 
 
-@app.api_route(
+@router.api_route(
     "/api/{path:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     include_in_schema=False,

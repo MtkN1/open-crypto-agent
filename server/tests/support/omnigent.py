@@ -42,7 +42,7 @@ import httpx
 import httpx2
 from omnigent.spec import parse
 from omnigent_client import OmnigentClient
-from open_crypto_agent.agents import Agents
+from open_crypto_agent.agents import Agents, Transports
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -139,6 +139,12 @@ class OmnigentEmulator:
         self._fail_next: int | None = None
 
     # -- What tests set up and check --------------------------------------
+
+    def transports(self) -> Transports:
+        """Return transports that send all of the app's Omnigent requests here."""
+        return Transports(
+            client=self.client_transport(), direct=self.direct_transport()
+        )
 
     def client_transport(self) -> httpx.MockTransport:
         """Return a transport for ``OmnigentClient`` that sends requests here."""

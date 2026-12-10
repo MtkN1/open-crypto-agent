@@ -2,37 +2,21 @@
 
 from __future__ import annotations
 
-import subprocess
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from conftest import APP_URL, REMOTE
 from fastapi.testclient import TestClient
-from open_crypto_agent.app import app
-from open_crypto_agent.bots import Bots
-from open_crypto_agent.secrets_store import SecretStore
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-LOCAL = ("127.0.0.1", 50000)
-REMOTE = ("192.0.2.10", 50000)
-
-
-class FakeAgents:
-    """The routes here do not use the agents."""
-
 
 @pytest.fixture
-def workspace(tmp_path: Path) -> Path:
-    folder = tmp_path / "ws"
-    (folder / "strategies" / "carry").mkdir(parents=True)
-    app.state.agents = FakeAgents()
-    app.state.workspace = folder
-    app.state.secrets = SecretStore(tmp_path / "config" / "secrets.json")
-    app.state.bots = Bots(folder, tmp_path / "config" / "bots")
-    app.state.last_backup = None
-    return folder
+def remote(client: TestClient) -> TestClient:
+    """Return a client of the same app, on another machine."""
+    return TestClient(client.app, base_url=APP_URL, client=REMOTE)
 
 
 BINANCE = {
@@ -43,9 +27,7 @@ BINANCE = {
 }
 
 
-@pytest.mark.usefixtures("workspace")
-def test_secrets() -> None:
-    client = TestClient(app, client=LOCAL)
+def test_secrets(client: TestClient) -> None:
     response = client.put("/api/secrets/binance-main", json=BINANCE)
     assert response.status_code == HTTPStatus.OK
     assert response.json()["fields"] == ["api_key", "api_secret"]
@@ -69,15 +51,13 @@ def test_secrets() -> None:
     assert missing.status_code == HTTPStatus.NOT_FOUND
 
 
-@pytest.mark.usefixtures("workspace")
-def test_secret_kinds() -> None:
-    kinds = TestClient(app, client=LOCAL).get("/api/secret-kinds").json()
+def test_secret_kinds(client: TestClient) -> None:
+    kinds = client.get("/api/secret-kinds").json()
     assert [k["id"] for k in kinds] == ["exchange", "exchange-passphrase", "wallet"]
     wallet = kinds[2]["fields"]
     assert wallet[1] == {"name": "address", "required": False, "secret": False}
 
 
-@pytest.mark.usefixtures("workspace")
 @pytest.mark.parametrize(
     "body",
     [
@@ -85,48 +65,44 @@ def test_secret_kinds() -> None:
         {**BINANCE, "kind": "nope"},
     ],
 )
-def test_bad_secret(body: dict[str, object]) -> None:
-    client = TestClient(app, client=LOCAL)
+def test_bad_secret(client: TestClient, body: dict[str, object]) -> None:
     response = client.put("/api/secrets/binance-main", json=body)
     assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
-@pytest.mark.usefixtures("workspace")
-def test_bad_secret_name() -> None:
-    client = TestClient(app, client=LOCAL)
+def test_bad_secret_name(client: TestClient) -> None:
     response = client.put("/api/secrets/Bad_Name", json=BINANCE)
     assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
-@pytest.mark.usefixtures("workspace")
-def test_secret_values_only_from_this_machine() -> None:
-    TestClient(app, client=LOCAL).put("/api/secrets/a", json=BINANCE)
-    remote = TestClient(app, client=REMOTE)
+def test_secret_values_only_from_this_machine(
+    client: TestClient, remote: TestClient
+) -> None:
+    client.put("/api/secrets/a", json=BINANCE)
     assert remote.get("/api/secrets").status_code == HTTPStatus.OK
     response = remote.get("/api/secrets/a/values")
     assert response.status_code == HTTPStatus.FORBIDDEN
 
 
-@pytest.mark.usefixtures("workspace")
 @pytest.mark.parametrize("method", ["GET", "PUT", "POST", "DELETE"])
-def test_unknown_api_route_is_not_found(method: str) -> None:
-    response = TestClient(app, client=LOCAL).request(method, "/api/nope/x")
+def test_unknown_api_route_is_not_found(client: TestClient, method: str) -> None:
+    response = client.request(method, "/api/nope/x")
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert "restart" in response.json()["detail"]
 
 
-def test_environment(workspace: Path) -> None:
-    body = TestClient(app, client=LOCAL).get("/api/environment").json()
+def test_environment(client: TestClient, workspace: Path) -> None:
+    body = client.get("/api/environment").json()
     assert body["workspace"] == str(workspace)
     assert {t["name"] for t in body["tools"]} >= {"git", "gh", "aws", "gcloud"}
     assert body["git_remote"] is None
     assert body["last_backup"] is None
 
 
-def test_backup_now(workspace: Path) -> None:
-    subprocess.run(["git", "init", "-q", str(workspace)], check=True)  # noqa: S603, S607
+def test_backup_now(client: TestClient, workspace: Path) -> None:
+    # The app made the workspace a Git repository when it started.
+    assert (workspace / ".git").is_dir()
     (workspace / "a.md").write_text("hi\n")
-    client = TestClient(app, client=LOCAL)
     body = client.post("/api/backup").json()
     assert body["committed"] is True
     assert body["pushed"] is False
@@ -134,16 +110,13 @@ def test_backup_now(workspace: Path) -> None:
     assert last == body
 
 
-@pytest.mark.usefixtures("workspace")
-def test_start_bot_only_from_this_machine() -> None:
+def test_start_bot_only_from_this_machine(remote: TestClient) -> None:
     body = {"folder": "strategies/carry", "command": ["true"]}
-    response = TestClient(app, client=REMOTE).put("/api/bots/carry", json=body)
+    response = remote.put("/api/bots/carry", json=body)
     assert response.status_code == HTTPStatus.FORBIDDEN
 
 
-@pytest.mark.usefixtures("workspace")
-def test_unknown_bot() -> None:
-    client = TestClient(app, client=LOCAL)
+def test_unknown_bot(client: TestClient) -> None:
     assert client.get("/api/bots").json() == []
     response = client.get("/api/bots/none/logs")
     assert response.status_code == HTTPStatus.NOT_FOUND

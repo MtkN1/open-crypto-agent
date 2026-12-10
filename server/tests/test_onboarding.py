@@ -3,9 +3,8 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from open_crypto_agent.agents import ROLES, bundle_agent
-from open_crypto_agent.app import AGENTS_DIR, app
+from open_crypto_agent.app import AGENTS_DIR
 from open_crypto_agent.onboarding import (
     GUIDE_FILE,
     MAX_PROMPT_BYTES,
@@ -16,22 +15,14 @@ from open_crypto_agent.onboarding import (
     onboarding_message,
 )
 from support.omnigent import read_bundle
-from test_app import FakeAgents, client_with
+from test_app import FakeAgents, Started
 
 GUIDE = (AGENTS_DIR / "coordinator" / GUIDE_FILE).read_text()
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
     from fastapi.testclient import TestClient
-
-
-@pytest.fixture
-def workspace(tmp_path: Path) -> Iterator[Path]:
-    app.state.workspace = tmp_path
-    yield tmp_path
-    del app.state.workspace
 
 
 def test_needs_onboarding_until_there_is_a_policy(tmp_path: Path) -> None:
@@ -84,7 +75,7 @@ def create(client: TestClient, role: str, **extra: object) -> dict[str, Any]:
 
 def test_new_coordinator_starts_onboarding(workspace: Path) -> None:
     fake = FakeAgents()
-    with client_with(fake) as client:
+    with Started(fake, workspace=workspace) as client:
         agent = create(client, "coordinator", language="ja-JP")
     assert fake.sent == [(agent["id"], onboarding_message("ja-JP", GUIDE))]
     assert workspace.is_dir()
@@ -92,7 +83,7 @@ def test_new_coordinator_starts_onboarding(workspace: Path) -> None:
 
 def test_language_falls_back_to_header_then_english(workspace: Path) -> None:
     fake = FakeAgents()
-    with client_with(fake) as client:
+    with Started(fake, workspace=workspace) as client:
         client.headers["Accept-Language"] = "de-DE,de;q=0.9"
         first = create(client, "coordinator", language="not a tag!")
         del client.headers["Accept-Language"]
@@ -106,7 +97,7 @@ def test_language_falls_back_to_header_then_english(workspace: Path) -> None:
 
 def test_no_onboarding_with_a_policy_or_for_other_roles(workspace: Path) -> None:
     fake = FakeAgents()
-    with client_with(fake) as client:
+    with Started(fake, workspace=workspace) as client:
         create(client, "research", language="ja")
         create(client, "worker", language="ja")
         (workspace / "knowledge").mkdir()

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import dataclasses
+import tempfile
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Self
 
 from fastapi.testclient import TestClient
 from open_crypto_agent.agents import (
@@ -26,7 +28,8 @@ from open_crypto_agent.agents import (
     check_every,
     default_schedule,
 )
-from open_crypto_agent.app import app
+from open_crypto_agent.app import AppConfig, create_app
+from support.omnigent import OmnigentEmulator
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -154,9 +157,35 @@ class FakeAgents:
         yield MessageDone(HELLO)
 
 
-def client_with(agents: FakeAgents) -> TestClient:
-    app.state.agents = agents
-    return TestClient(app)
+class Started(TestClient):
+    """A client whose started app uses fake agents."""
+
+    def __init__(
+        self,
+        agents: FakeAgents,
+        *,
+        max_workers: int = 5,
+        workspace: Path | None = None,
+        base_url: str = "http://127.0.0.1:8000",
+    ) -> None:
+        workspace = workspace or Path(tempfile.mkdtemp())
+        config = AppConfig(
+            workspace=workspace,
+            config_dir=Path(tempfile.mkdtemp()),
+            max_workers=max_workers,
+            omnigent=OmnigentEmulator().transports(),
+        )
+        super().__init__(create_app(config), base_url=base_url)
+        self.agents = agents
+
+    def __enter__(self) -> Self:
+        super().__enter__()
+        self.app.state.services.agents = self.agents  # ty: ignore[missing-attribute]
+        return self
+
+
+def client_with(agents: FakeAgents, **options: Any) -> Started:  # noqa: ANN401
+    return Started(agents, **options)
 
 
 def test_list_harnesses_and_models() -> None:
