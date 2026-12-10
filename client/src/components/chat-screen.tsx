@@ -8,6 +8,7 @@ import {
   PanelLeftOpenIcon,
   PlusIcon,
   SquareIcon,
+  XIcon,
 } from "lucide-react"
 import { Streamdown } from "streamdown"
 
@@ -163,6 +164,16 @@ export function ChatScreen({
   const [workingSince, setWorkingSince] = React.useState<number | null>(() =>
     agent && isWorking(agent.status) ? Date.now() : null
   )
+  // The first history load. Until it ends, the chat shows a spinner, not
+  // the "say hello" text.
+  const [history, setHistory] = React.useState<
+    | { state: "loading" }
+    | { state: "loaded" }
+    | { state: "failed"; error: string }
+  >({ state: "loading" })
+  // True while the live stream is broken and tries again.
+  const [reconnecting, setReconnecting] = React.useState(false)
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const id = agent?.id ?? null
   const ready = id !== null
   // Keep the latest callback without opening the stream again.
@@ -171,14 +182,27 @@ export function ChatScreen({
     onStatusRef.current = onStatus
   })
 
+  const loadHistory = React.useEffectEvent((agentId: string) => {
+    listMessages(agentId)
+      .then((list) => {
+        setMessages(list)
+        setHistory({ state: "loaded" })
+      })
+      .catch((e: Error) => {
+        // After the first load, a failed load keeps the chat as it is.
+        if (history.state === "loaded") setError(e.message)
+        else setHistory({ state: "failed", error: e.message })
+      })
+  })
+
   React.useEffect(() => {
     if (id === null) return
     return followStream(id, {
       onOpen: () => {
-        listMessages(id)
-          .then(setMessages)
-          .catch((e: Error) => setError(e.message))
+        setReconnecting(false)
+        loadHistory(id)
       },
+      onError: () => setReconnecting(true),
       onTextDelta: (delta) => {
         setThinking("")
         setDraft((text) => text + delta)
@@ -199,17 +223,65 @@ export function ChatScreen({
         setWorkingSince((since) =>
           isWorking(next) ? (since ?? Date.now()) : null
         )
-        if (next === "running") return
+        if (next === "running") {
+          // A new turn started, so an old error no longer matters.
+          setError(null)
+          return
+        }
         setDraft("")
         setThinking("")
         // Some items, like a harness error, only reach the stream as a
         // status. Load the history again so they show up.
-        listMessages(id)
-          .then(setMessages)
-          .catch((e: Error) => setError(e.message))
+        loadHistory(id)
       },
     })
   }, [id])
+
+  // Put the cursor in the message box when the chat opens, so people can
+  // type at once. Not on touch screens, where it would open the keyboard.
+  React.useEffect(() => {
+    if (!ready || window.matchMedia("(pointer: coarse)").matches) return
+    inputRef.current?.focus()
+  }, [ready])
+
+  const onEscape = React.useEffectEvent(() => {
+    if (isWorking(status)) void stop()
+  })
+
+  // Keys that work anywhere in the chat, like in other chat apps:
+  // - Esc stops the agent while it works.
+  // - Typing a letter outside the message box moves into the box, and the
+  //   letter goes there.
+  React.useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return
+      const input = inputRef.current
+      if (!input || input.disabled) return
+      // An open dialog, sheet, or menu owns the keys.
+      if (document.querySelector("[role=dialog], [role=alertdialog]")) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const editable =
+        target !== input &&
+        target?.closest(
+          "input, textarea, select, [contenteditable=true], [role=menu], [role=listbox]"
+        )
+      if (editable) return
+      if (event.key === "Escape") {
+        onEscape()
+        return
+      }
+      if (target === input) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key.length !== 1) return
+      // Space and Enter on a button or link press it.
+      if (event.key === " " && target?.closest("button, a, [role=button]"))
+        return
+      // Moving the focus during keydown sends the letter to the box.
+      input.focus()
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   async function send(text: string) {
     setError(null)
@@ -282,11 +354,37 @@ export function ChatScreen({
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
               {!ready && <NoCoordinator onCreate={onCreate} />}
-              {ready && messages.length === 0 && !draft && !working && (
-                <p className="m-auto text-sm text-muted-foreground">
-                  Say hello to the agent.
-                </p>
+              {ready && history.state === "loading" && (
+                <div className="m-auto" aria-label="Loading the chat">
+                  <Spinner />
+                </div>
               )}
+              {ready && history.state === "failed" && (
+                <div className="m-auto flex flex-col items-center gap-3 text-center text-sm">
+                  <p className="text-destructive">
+                    Could not load the chat: {history.error}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setHistory({ state: "loading" })
+                      if (id !== null) loadHistory(id)
+                    }}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              )}
+              {ready &&
+                history.state === "loaded" &&
+                messages.length === 0 &&
+                !draft &&
+                !working && (
+                  <p className="m-auto text-sm text-muted-foreground">
+                    Say hello to the agent.
+                  </p>
+                )}
               {entries.map((entry, index) =>
                 entry.kind === "message" ? (
                   <MessageScrollerItem
@@ -356,8 +454,35 @@ export function ChatScreen({
         </MessageScroller>
       </MessageScrollerProvider>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
+        {reconnecting && (
+          <Marker className="mb-2" role="status">
+            <MarkerIcon>
+              <Spinner />
+            </MarkerIcon>
+            <MarkerContent>Reconnecting...</MarkerContent>
+          </Marker>
+        )}
+        {error && (
+          <div
+            className="mb-2 flex items-start gap-2 text-sm text-destructive"
+            role="alert"
+          >
+            <p className="min-w-0 flex-1 py-0.5">{error}</p>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss the error"
+              title="Dismiss"
+              onClick={() => setError(null)}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
         <PromptInput
+          // Keep a draft for each agent, so it is there after a switch.
+          draftKey={id ?? undefined}
+          inputRef={inputRef}
           onSend={send}
           onStop={working ? stop : undefined}
           disabled={!ready}
@@ -747,7 +872,31 @@ function UsageLabel({ usage }: { usage: Usage }) {
   )
 }
 
+const DRAFT_PREFIX = "oca.draft."
+
+/** The unsent text for `key`. Kept in this tab only (sessionStorage). */
+function readDraft(key: string | undefined): string {
+  if (key === undefined) return ""
+  try {
+    return sessionStorage.getItem(DRAFT_PREFIX + key) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeDraft(key: string | undefined, text: string) {
+  if (key === undefined) return
+  try {
+    if (text) sessionStorage.setItem(DRAFT_PREFIX + key, text)
+    else sessionStorage.removeItem(DRAFT_PREFIX + key)
+  } catch {
+    // Private mode or full storage. The draft just is not kept.
+  }
+}
+
 function PromptInput({
+  draftKey,
+  inputRef,
   onSend,
   onStop,
   disabled = false,
@@ -755,6 +904,9 @@ function PromptInput({
   controls,
   footer,
 }: {
+  /** Where to keep the unsent text, like the agent id. */
+  draftKey?: string
+  inputRef?: React.Ref<HTMLTextAreaElement>
   onSend: (text: string) => Promise<void>
   /** Set while the agent works. Shows a Stop button. */
   onStop?: () => Promise<void>
@@ -766,10 +918,15 @@ function PromptInput({
   footer?: React.ReactNode
 }) {
   const [stopping, setStopping] = React.useState(false)
-  const [text, setText] = React.useState("")
+  const [text, setTextState] = React.useState(() => readDraft(draftKey))
   const [sending, setSending] = React.useState(false)
   const formRef = React.useRef<HTMLFormElement>(null)
   const canSend = text.trim().length > 0 && !sending && !disabled
+
+  function setText(next: string) {
+    setTextState(next)
+    writeDraft(draftKey, next)
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -789,6 +946,7 @@ function PromptInput({
     <form ref={formRef} onSubmit={submit}>
       <InputGroup data-disabled={disabled}>
         <InputGroupTextarea
+          ref={inputRef}
           disabled={disabled}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -819,7 +977,7 @@ function PromptInput({
                 className="rounded-full"
                 disabled={stopping}
                 aria-label="Stop"
-                title="Stop the agent"
+                title="Stop the agent (Esc)"
                 onClick={() => {
                   setStopping(true)
                   void onStop().finally(() => setStopping(false))

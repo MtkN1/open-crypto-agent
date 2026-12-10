@@ -189,40 +189,67 @@ export type StreamHandlers = {
   onToolOutput?: (callId: string, output: string) => void
   onUsage?: (usage: Usage) => void
   onStatus: (status: string, error: string | null) => void
+  /** The connection broke. It tries again, and calls `onOpen` when back. */
+  onError?: () => void
 }
+
+/** How long to wait before opening a stream again that the browser gave up on. */
+const REOPEN_MS = 3_000
 
 /** Follow live chat events. Returns a function that stops it. */
 export function followStream(id: string, handlers: StreamHandlers): () => void {
-  // EventSource reconnects by itself. The stream does not replay old
-  // events, so the caller reloads the history on every open.
-  const source = new EventSource(agentPath(id, "/stream"))
-  source.onopen = () => handlers.onOpen()
-  source.addEventListener("text_delta", (event) => {
-    handlers.onTextDelta((JSON.parse(event.data) as { delta: string }).delta)
-  })
-  source.addEventListener("reasoning_delta", (event) => {
-    handlers.onReasoningDelta?.(
-      (JSON.parse(event.data) as { delta: string }).delta
-    )
-  })
-  source.addEventListener("tool_output", (event) => {
-    const data = JSON.parse(event.data) as { call_id: string; output: string }
-    handlers.onToolOutput?.(data.call_id, data.output)
-  })
-  source.addEventListener("usage", (event) => {
-    handlers.onUsage?.(JSON.parse(event.data) as Usage)
-  })
-  source.addEventListener("message", (event) => {
-    handlers.onMessage(JSON.parse(event.data) as ChatMessage)
-  })
-  source.addEventListener("status", (event) => {
-    const data = JSON.parse(event.data) as {
-      status: string
-      error: string | null
+  // EventSource reconnects by itself after most errors. The stream does
+  // not replay old events, so the caller reloads the history on every
+  // open. After some errors (like a 502 from a proxy while the app
+  // restarts) the browser gives up, so open it again here.
+  let source: EventSource
+  let timer: number | undefined
+  let stopped = false
+
+  function open() {
+    source = new EventSource(agentPath(id, "/stream"))
+    source.onopen = () => handlers.onOpen()
+    source.onerror = () => {
+      handlers.onError?.()
+      if (source.readyState === EventSource.CLOSED && !stopped)
+        timer = window.setTimeout(open, REOPEN_MS)
     }
-    handlers.onStatus(data.status, data.error)
-  })
-  return () => source.close()
+    source.addEventListener("text_delta", (event) => {
+      handlers.onTextDelta((JSON.parse(event.data) as { delta: string }).delta)
+    })
+    source.addEventListener("reasoning_delta", (event) => {
+      handlers.onReasoningDelta?.(
+        (JSON.parse(event.data) as { delta: string }).delta
+      )
+    })
+    source.addEventListener("tool_output", (event) => {
+      const data = JSON.parse(event.data) as {
+        call_id: string
+        output: string
+      }
+      handlers.onToolOutput?.(data.call_id, data.output)
+    })
+    source.addEventListener("usage", (event) => {
+      handlers.onUsage?.(JSON.parse(event.data) as Usage)
+    })
+    source.addEventListener("message", (event) => {
+      handlers.onMessage(JSON.parse(event.data) as ChatMessage)
+    })
+    source.addEventListener("status", (event) => {
+      const data = JSON.parse(event.data) as {
+        status: string
+        error: string | null
+      }
+      handlers.onStatus(data.status, data.error)
+    })
+  }
+
+  open()
+  return () => {
+    stopped = true
+    window.clearTimeout(timer)
+    source.close()
+  }
 }
 
 /** A field of a secret kind. `secret: false` is a public value, like an address. */

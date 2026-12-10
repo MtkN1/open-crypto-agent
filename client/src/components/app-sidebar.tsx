@@ -3,20 +3,27 @@ import {
   BotIcon,
   EllipsisIcon,
   KeyRoundIcon,
+  MonitorIcon,
+  MoonIcon,
   PanelLeftCloseIcon,
   PencilIcon,
   PlusIcon,
+  SunIcon,
+  SunMoonIcon,
   TimerIcon,
   Trash2Icon,
 } from "lucide-react"
 
 import { AgentStatusIcon } from "@/components/agent-status-icon"
 import { HarnessIcon } from "@/components/harness-icon"
+import { useTheme, type Theme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -214,8 +221,47 @@ function SidebarBody({
           <KeyRoundIcon />
           Secrets
         </Button>
+        <ThemeMenu />
       </div>
     </>
+  )
+}
+
+const THEMES: { value: Theme; label: string; icon: React.ReactNode }[] = [
+  { value: "light", label: "Light", icon: <SunIcon /> },
+  { value: "dark", label: "Dark", icon: <MoonIcon /> },
+  { value: "system", label: "System", icon: <MonitorIcon /> },
+]
+
+/** Pick light, dark, or the system theme. */
+function ThemeMenu() {
+  const { theme, setTheme } = useTheme()
+  const current = THEMES.find((t) => t.value === theme)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" className="w-full justify-start">
+          <SunMoonIcon />
+          Theme
+          <span className="ml-auto text-xs text-muted-foreground">
+            {current?.label}
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-48">
+        <DropdownMenuRadioGroup
+          value={theme}
+          onValueChange={(value) => setTheme(value as Theme)}
+        >
+          {THEMES.map((t) => (
+            <DropdownMenuRadioItem key={t.value} value={t.value}>
+              {t.icon}
+              {t.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
