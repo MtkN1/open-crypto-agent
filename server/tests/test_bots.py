@@ -1,32 +1,28 @@
-import subprocess
+"""Bots, on a fake pitchfork that really runs them.
+
+See ``support/fake_pitchfork.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
 import sys
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
-from open_crypto_agent import bots as bots_module
-from open_crypto_agent.bot_runner import redact
+from conftest import APP_URL, REMOTE
+from fastapi.testclient import TestClient
 from open_crypto_agent.bots import BotError, Bots, NoBotError
+from support.omnigent import wait_until
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX")
 
-class FakePitchfork:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ...]] = []
-        self.status = "running"
-
-    def __call__(self, *args: str) -> subprocess.CompletedProcess[str]:
-        self.calls.append(args)
-        out = f'{{"status": "{self.status}"}}' if args[0] == "status" else ""
-        return subprocess.CompletedProcess(args, 0, out, "")
-
-
-@pytest.fixture
-def pitchfork(monkeypatch: pytest.MonkeyPatch) -> FakePitchfork:
-    fake = FakePitchfork()
-    monkeypatch.setattr(bots_module.Bots, "_run", fake)
-    return fake
+SLEEPER = "import time; print('started', flush=True); time.sleep(60)"
 
 
 def make_bots(tmp_path: Path) -> Bots:
@@ -35,21 +31,46 @@ def make_bots(tmp_path: Path) -> Bots:
     return Bots(workspace, tmp_path / "state")
 
 
-def test_start_list_stop_delete(tmp_path: Path, pitchfork: FakePitchfork) -> None:
+def is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def pid_of(state: Path, daemon: str) -> int:
+    return json.loads(state.read_text())[daemon]["pid"]
+
+
+@pytest.mark.usefixtures("config_dir")
+def test_start_stop_and_restart(tmp_path: Path, pitchfork: Path) -> None:
     bots = make_bots(tmp_path)
-    info = bots.start("carry", "strategies/carry", ["uv", "run", "bot.py"])
+    info = bots.start("carry", "strategies/carry", [sys.executable, "-c", SLEEPER])
     assert info.status == "running"
-    run = next(c for c in pitchfork.calls if c[0] == "run")
-    assert run[1:3] == ("bot-carry", "--force")
-    assert run[-3:] == ("uv", "run", "bot.py")
-    assert str((tmp_path / "ws" / "strategies" / "carry").resolve()) in run
     assert [b.name for b in bots.all()] == ["carry"]
-    pitchfork.status = "stopped"
+    wait_until(lambda: bots.logs("carry") == ["started"])
+    pid = pid_of(pitchfork, "bot-carry")
     assert bots.stop("carry").status == "stopped"
+    wait_until(lambda: not is_alive(pid))
+    assert bots.restart("carry").status == "running"
+    assert bots.get("carry").command == [sys.executable, "-c", SLEEPER]
     bots.delete("carry")
     assert bots.all() == []
     with pytest.raises(NoBotError):
         bots.get("carry")
+    with pytest.raises(NoBotError):
+        bots.restart("none")
+
+
+@pytest.mark.usefixtures("config_dir", "pitchfork")
+def test_a_bot_that_ends(tmp_path: Path) -> None:
+    bots = make_bots(tmp_path)
+    with pytest.raises(BotError, match="pitchfork could not start the bot"):
+        bots.start("bad", "strategies/carry", [sys.executable, "-c", "exit(3)"])
+    assert bots.get("bad").status == "errored"
+    bots.start("done", "strategies/carry", [sys.executable, "-c", "print('ok')"])
+    wait_until(lambda: bots.get("done").status == "stopped")
 
 
 @pytest.mark.usefixtures("pitchfork")
@@ -63,26 +84,10 @@ def test_folder_must_be_in_the_workspace(tmp_path: Path) -> None:
         bots.start("Bad Name", "strategies/carry", ["true"])
 
 
-def test_restart_uses_the_saved_command(
-    tmp_path: Path, pitchfork: FakePitchfork
-) -> None:
-    bots = make_bots(tmp_path)
-    bots.start("carry", "strategies/carry", ["uv", "run", "bot.py"])
-    pitchfork.status = "stopped"
-    bots.stop("carry")
-    pitchfork.calls.clear()
-    pitchfork.status = "running"
-    assert bots.restart("carry").status == "running"
-    run = next(c for c in pitchfork.calls if c[0] == "run")
-    assert run[-3:] == ("uv", "run", "bot.py")
-    with pytest.raises(NoBotError):
-        bots.restart("none")
-
-
 @pytest.mark.usefixtures("pitchfork")
 def test_logs(tmp_path: Path) -> None:
     bots = make_bots(tmp_path)
-    bots.start("carry", "strategies/carry", ["true"])
+    bots._save({"carry": {"folder": "strategies/carry", "command": ["true"]}})  # noqa: SLF001
     assert bots.logs("carry") == []
     path = bots.log_path("carry")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,28 +95,55 @@ def test_logs(tmp_path: Path) -> None:
     assert bots.logs("carry", 3) == ["line 7", "line 8", "line 9"]
 
 
-def test_redact() -> None:
-    values = sorted(["abc", "abcdef"], key=len, reverse=True)
-    assert redact("key=abcdef other=abc", values) == "key=*** other=***"
-
-
-def test_runner_hides_secrets_in_the_log(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_bots_through_the_api(
+    client: TestClient, workspace: Path, config_dir: Path, pitchfork: Path
 ) -> None:
+    (workspace / "strategies" / "carry").mkdir(parents=True)
+    remote = TestClient(client.app, base_url=APP_URL, client=REMOTE)
+    secret = {"kind": "exchange", "values": {"api_key": "k3y", "api_secret": "s3cr3t"}}
+    client.put("/api/secrets/binance", json=secret)
+    script = "import time; print('using s3cr3t', flush=True); time.sleep(60)"
+    body = {"folder": "strategies/carry", "command": [sys.executable, "-c", script]}
+
+    started = client.put("/api/bots/carry", json=body)
+    assert started.json()["status"] == "running"
+    # The bot printed a saved secret value. The log hides it.
+    wait_until(lambda: client.get("/api/bots/carry/logs").json() == ["using ***"])
+    pid = pid_of(pitchfork, "bot-carry")
+
+    stopped = client.post("/api/bots/carry/stop").json()
+    assert stopped["status"] == "stopped"
+    wait_until(lambda: not is_alive(pid))
+
+    # Other machines may start a saved bot again, but not a new command.
+    assert remote.put("/api/bots/carry", json=body).status_code == (
+        HTTPStatus.FORBIDDEN
+    )
+    assert remote.post("/api/bots/carry/start").json()["status"] == "running"
+    assert [b["status"] for b in client.get("/api/bots").json()] == ["running"]
+
+    assert client.delete("/api/bots/carry").status_code == HTTPStatus.NO_CONTENT
+    assert client.get("/api/bots").json() == []
+    # The log stays, with both runs.
+    log = (config_dir / "bots" / "logs" / "carry.log").read_text()
+    assert log == "using ***\nusing ***\n"
+
+
+def test_runner_hides_secrets_in_the_log(tmp_path: Path, config_dir: Path) -> None:
     from open_crypto_agent.bot_runner import cli  # noqa: PLC0415
     from open_crypto_agent.secrets_store import SecretStore  # noqa: PLC0415
     from typer.testing import CliRunner  # noqa: PLC0415
 
-    monkeypatch.setenv("OPEN_CRYPTO_AGENT_CONFIG_DIR", str(tmp_path / "config"))
-    SecretStore(tmp_path / "config" / "secrets.json").set(
-        "key", "exchange", {"api_key": "public-ish", "api_secret": "s3cret"}
-    )
+    store = SecretStore(config_dir / "secrets.json")
+    store.set("key", "exchange", {"api_key": "public-ish", "api_secret": "s3cret"})
+    # One value holds another. The longer one is hidden whole.
+    store.set("other", "exchange", {"api_key": "x", "api_secret": "s3cret-more"})
     log = tmp_path / "bot.log"
-    script = "print('using s3cret now')"
+    script = "print('using s3cret now and s3cret-more')"
     result = CliRunner().invoke(
         cli,
         ["--log", str(log), "--cwd", str(tmp_path), "--", sys.executable, "-c", script],
     )
     assert result.exit_code == 0, result.output
-    assert log.read_text() == "using *** now\n"
+    assert log.read_text() == "using *** now and ***\n"
     assert "s3cret" not in result.output

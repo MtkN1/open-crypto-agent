@@ -8,22 +8,19 @@ coordinator and research agents when it installs them (see
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 
-from open_crypto_agent.agents import (
-    MCP_ROLES,
-    AgentError,
-    Schedule,
-    check_role,
-    default_schedule,
-)
+from open_crypto_agent.agents import check_role
+from open_crypto_agent.bundle import MCP_ROLES
+from open_crypto_agent.errors import AgentError
+from open_crypto_agent.schedules import resolve_schedule
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from open_crypto_agent.agents import AgentInfo, ChatMessage, Harness
+    from open_crypto_agent.agents import AgentInfo, Agents
 
 __all__ = ["MCP_ROLES", "Limits", "build_mcp", "mcp_url", "tools_version"]
 
@@ -33,29 +30,6 @@ READ_LIMIT = 50
 
 # The order to pick a harness in when the caller does not name one.
 PREFERRED_HARNESSES = ("claude-native", "codex-native")
-
-
-class AgentTools(Protocol):
-    """What the tools need from the agents."""
-
-    async def harnesses(self) -> list[Harness]: ...
-    async def list_all(self, role: str | None = None) -> list[AgentInfo]: ...
-    async def get(self, agent_id: str) -> AgentInfo: ...
-    async def create(  # noqa: PLR0913 - optional choices.
-        self,
-        role: str,
-        harness: str,
-        model: str | None,
-        name: str,
-        effort: str | None = None,
-        *,
-        schedule: Schedule | None = None,
-    ) -> AgentInfo: ...
-    async def set_schedule(
-        self, agent_id: str, *, enabled: bool | None = None, every: int | None = None
-    ) -> AgentInfo: ...
-    async def messages(self, agent_id: str) -> list[ChatMessage]: ...
-    async def send(self, agent_id: str, text: str) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -104,7 +78,7 @@ def _agent_row(agent: AgentInfo) -> dict[str, Any]:
     }
 
 
-async def pick_harness(agents: AgentTools) -> str:
+async def pick_harness(agents: Agents) -> str:
     """Pick a ready harness for a new agent when the caller names none."""
     ready = [h.id for h in await agents.harnesses() if h.status == "ready"]
     for harness in PREFERRED_HARNESSES:
@@ -116,7 +90,7 @@ async def pick_harness(agents: AgentTools) -> str:
     return ready[0]
 
 
-async def check_can_create(agents: AgentTools, role: str, limits: Limits) -> None:
+async def check_can_create(agents: Agents, role: str, limits: Limits) -> None:
     """Raise :class:`AgentError` if an agent may not create an agent of ``role``.
 
     Only a person creates coordinators, and the number of workers has a limit.
@@ -135,7 +109,20 @@ async def check_can_create(agents: AgentTools, role: str, limits: Limits) -> Non
             raise AgentError(msg)
 
 
-def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
+async def send_first_message(agents: Agents, agent_id: str, text: str) -> str:
+    """Send the first message to a new agent. Return ``sent``, or why not.
+
+    The agent exists either way. An error would make the caller create it
+    again, so this says what failed instead of raising.
+    """
+    try:
+        await agents.send(agent_id, text)
+    except AgentError as error:
+        return f"not sent: {error}. Send it again with send_to_agent."
+    return "sent"
+
+
+def build_mcp(get_agents: Callable[[], Agents], limits: Limits) -> FastMCP:
     """Build the MCP server.
 
     ``get_agents`` returns the agents when a tool runs, so the server can be
@@ -198,23 +185,23 @@ def build_mcp(get_agents: Callable[[], AgentTools], limits: Limits) -> FastMCP:
         every_minutes: Minutes between two scheduled runs. Leave it out
           for 30.
 
+        If the first message cannot be sent, the agent is still created and
+        the result says so. Send the message again with send_to_agent.
+
         There is a limit on the number of workers. When it is reached, this
         fails: leave the idea as a seed and try again later.
         """
         agents = get_agents()
         await check_can_create(agents, role, limits)
         chosen = harness or await pick_harness(agents)
-        default = default_schedule(role)
-        schedule = Schedule(
-            enabled=default.enabled if scheduled is None else scheduled,
-            every=every_minutes or default.every,
-        )
+        schedule = resolve_schedule(role, enabled=scheduled, every=every_minutes)
         created = await agents.create(
             role, chosen, model, name, effort, schedule=schedule
         )
+        row = _agent_row(created)
         if message:
-            await agents.send(created.id, message)
-        return _agent_row(created)
+            row["first_message"] = await send_first_message(agents, created.id, message)
+        return row
 
     @mcp.tool()
     async def set_schedule(

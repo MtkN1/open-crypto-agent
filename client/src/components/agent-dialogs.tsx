@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -92,6 +93,11 @@ function RenameForm({
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <DialogFooter>
+        <DialogClose asChild>
+          <Button type="button" variant="outline">
+            Cancel
+          </Button>
+        </DialogClose>
         <Button type="submit" disabled={!name.trim() || saving}>
           {saving && <Spinner />}
           Save

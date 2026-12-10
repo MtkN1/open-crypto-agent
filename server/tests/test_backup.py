@@ -1,9 +1,17 @@
 import shutil
 import subprocess
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
-from open_crypto_agent.backup import backup, ensure_repo, git
+from open_crypto_agent.backup import (
+    BackupError,
+    BackupResult,
+    Backups,
+    backup,
+    ensure_repo,
+    git,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -81,3 +89,27 @@ def test_stops_on_a_secret_in_a_commit(tmp_path: Path) -> None:
     result = backup(workspace, ["s3cret-value"])
     assert result.pushed is False
     assert "commit" in result.message
+
+
+def test_two_backups_at_once_both_work(tmp_path: Path) -> None:
+    workspace = tmp_path
+    ensure_repo(workspace)
+    backups = Backups(workspace, list)
+    results: list[BackupResult] = []
+    errors: list[Exception] = []
+
+    def back_up(index: int) -> None:
+        (workspace / f"file{index}.md").write_text(f"{index}\n")
+        try:
+            results.append(backups.run())
+        except BackupError as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=back_up, args=(i,)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert len(results) == len(threads)
+    assert backups.last in results

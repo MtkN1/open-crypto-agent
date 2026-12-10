@@ -50,3 +50,6 @@ error-on-warning = true
 [tool.pytest]
 testpaths = ["server/tests"]
 strict = true
+markers = [
+    "omnigent_server: starts a real Omnigent server (skip with -m 'not omnigent_server')",
+]

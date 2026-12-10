@@ -18,24 +18,27 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from omnigent_client import OmnigentClient
 
 from open_crypto_agent import up as updates
-from open_crypto_agent.settings import config_dir
+from open_crypto_agent.settings import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    REPO_ROOT,
+    config_dir,
+)
 from open_crypto_agent.workspace import WorkspaceError, resolve_workspace
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # The order matters: each one needs the one before it.
 OMNIGENT_DAEMONS = ["omnigent", "omnigent-host"]
 WEB_DAEMON = "web"
 APP_DAEMON = "app"
-APP_PORT = 8000
-DEFAULT_HOST = "127.0.0.1"
 VITE_URL = re.compile(r"Local:\s+(https?://\S+)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -58,7 +61,7 @@ def ready_url(host: str) -> str:
         host = "127.0.0.1"
     if ":" in host:
         host = f"[{host}]"
-    return f"http://{host}:{APP_PORT}/openapi.json"
+    return f"http://{host}:{DEFAULT_PORT}/openapi.json"
 
 
 def app_run_command(pitchfork_bin: str, workspace: Path, *, host: str) -> list[str]:
@@ -79,7 +82,7 @@ def app_run_command(pitchfork_bin: str, workspace: Path, *, host: str) -> list[s
         "--host",
         host,
         "--port",
-        str(APP_PORT),
+        str(DEFAULT_PORT),
     ]
 
 
@@ -362,10 +365,10 @@ def _start(workspace: str, *, host: str, dev: bool) -> None:
     if dev:
         shown = url or "unknown, run `pitchfork logs web`"
         typer.echo(f"Web client: {shown} (Vite dev server)")
-        typer.echo(f"API:        http://127.0.0.1:{APP_PORT}")
+        typer.echo(f"API:        http://127.0.0.1:{DEFAULT_PORT}")
     else:
         shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104
-        typer.echo(f"Open:       http://{shown}:{APP_PORT}")
+        typer.echo(f"Open:       http://{shown}:{DEFAULT_PORT}")
     others = "omnigent, omnigent-host, web" if dev else "omnigent, omnigent-host"
     typer.echo(f"Logs:       pitchfork logs app (or {others})")
     typer.echo("Stop:       mise run stop")
@@ -491,7 +494,7 @@ def _up(
     shown = "localhost" if host in {DEFAULT_HOST, "0.0.0.0", "::"} else host  # noqa: S104
     typer.echo("")
     typer.echo(f"Workspace:  {folder}")
-    typer.echo(f"Open:       http://{shown}:{APP_PORT}")
+    typer.echo(f"Open:       http://{shown}:{DEFAULT_PORT}")
     typer.echo("Logs:       pitchfork logs app (or omnigent, omnigent-host)")
     typer.echo("Update:     mise run up")
 

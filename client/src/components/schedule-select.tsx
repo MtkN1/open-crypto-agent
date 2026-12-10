@@ -24,6 +24,8 @@ export function ScheduleSelect({
   size = "default",
   align,
   className,
+  disabled = false,
+  compact = false,
 }: {
   value: Schedule
   onChange: (schedule: Schedule) => void
@@ -31,11 +33,16 @@ export function ScheduleSelect({
   size?: "sm" | "default"
   align?: "start" | "center" | "end"
   className?: string
+  disabled?: boolean
+  /** Show only the icon on small screens (under 640px). */
+  compact?: boolean
 }) {
+  const on = value.enabled
   return (
     <Select
       value={scheduleValue(value)}
       onValueChange={(v) => onChange(scheduleFromValue(v, value))}
+      disabled={disabled}
     >
       <SelectTrigger
         id={id}
@@ -44,7 +51,16 @@ export function ScheduleSelect({
         title="Scheduled runs: the app wakes the agent on its own. A run is skipped while the agent is busy."
         className={className}
       >
-        <SelectValue />
+        {compact ? (
+          <SelectValue>
+            {on ? <TimerIcon /> : <TimerOffIcon />}
+            <span className="hidden sm:inline">
+              {on ? intervalLabel(value.every_minutes) : "No scheduled runs"}
+            </span>
+          </SelectValue>
+        ) : (
+          <SelectValue />
+        )}
       </SelectTrigger>
       <SelectContent align={align}>
         <SelectItem value={OFF}>
