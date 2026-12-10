@@ -48,6 +48,28 @@ function useSelectedId(): [string | null, (id: string | null) => void] {
   return [id, select]
 }
 
+const SIDEBAR_KEY = "oca.sidebar"
+
+/** Whether the sidebar is hidden on wide screens. Kept across reloads. */
+function useCollapsed(): [boolean, (collapsed: boolean) => void] {
+  const [collapsed, setCollapsed] = React.useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "collapsed"
+    } catch {
+      return false
+    }
+  })
+  const change = React.useCallback((next: boolean) => {
+    setCollapsed(next)
+    try {
+      localStorage.setItem(SIDEBAR_KEY, next ? "collapsed" : "open")
+    } catch {
+      // Private mode or full storage. Keep it for this page only.
+    }
+  }, [])
+  return [collapsed, change]
+}
+
 /** Put `agent` in the list, in place of the one with the same id. */
 function replaceIn(list: Agent[], agent: Agent) {
   return list.map((a) => (a.id === agent.id ? agent : a))
@@ -66,6 +88,9 @@ export function App() {
   const [deleting, setDeleting] = React.useState<Agent | null>(null)
   const [secretsOpen, setSecretsOpen] = React.useState(false)
   const [botsOpen, setBotsOpen] = React.useState(false)
+  const [collapsed, setCollapsed] = useCollapsed()
+  // The sidebar sheet on narrow screens.
+  const [sheetOpen, setSheetOpen] = React.useState(false)
   // How many bots run now, for the sidebar. `undefined` until loaded.
   const [runningBots, setRunningBots] = React.useState<number>()
 
@@ -208,6 +233,10 @@ export function App() {
         onChange={onChanged}
         onStatus={onStatus}
         onCreate={() => openCreate("coordinator")}
+        sidebarCollapsed={collapsed}
+        onOpenSidebar={(wide) =>
+          wide ? setCollapsed(false) : setSheetOpen(true)
+        }
       />
     )
   }
@@ -225,6 +254,10 @@ export function App() {
         onSecrets={() => setSecretsOpen(true)}
         onBots={() => setBotsOpen(true)}
         runningBots={runningBots}
+        collapsed={collapsed}
+        onCollapse={() => setCollapsed(true)}
+        mobileOpen={sheetOpen}
+        onMobileOpenChange={setSheetOpen}
       />
       <main className="flex min-w-0 flex-1 flex-col">{main}</main>
       <CreateAgentDialog

@@ -1,7 +1,9 @@
+import * as React from "react"
 import {
   BotIcon,
   EllipsisIcon,
   KeyRoundIcon,
+  PanelLeftCloseIcon,
   PencilIcon,
   PlusIcon,
   TimerIcon,
@@ -17,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import type { Agent, Role } from "@/lib/api"
 import { harnessInfo } from "@/lib/harnesses"
@@ -24,22 +27,7 @@ import { ROLE_INFO, ROLES } from "@/lib/roles"
 import { intervalLabel } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
 
-/**
- * The left pane: one section for each role. `agents` is `undefined` while
- * it loads.
- */
-export function AppSidebar({
-  agents,
-  selectedId,
-  failed = false,
-  onSelect,
-  onCreate,
-  onRename,
-  onDelete,
-  onSecrets,
-  onBots,
-  runningBots,
-}: {
+type SidebarProps = {
   agents: Agent[] | undefined
   selectedId: string | null
   failed?: boolean
@@ -51,13 +39,122 @@ export function AppSidebar({
   onBots: () => void
   /** How many bots run now. `undefined` until the app knows. */
   runningBots?: number
+}
+
+/**
+ * The left pane: one section for each role. `agents` is `undefined` while
+ * it loads. On wide screens it is a column that can be hidden. On narrow
+ * screens (under 768px) it opens from the left as a sheet.
+ */
+export function AppSidebar({
+  collapsed,
+  onCollapse,
+  mobileOpen,
+  onMobileOpenChange,
+  ...props
+}: SidebarProps & {
+  /** Hidden on wide screens. */
+  collapsed: boolean
+  onCollapse: () => void
+  /** Open as a sheet on narrow screens. */
+  mobileOpen: boolean
+  onMobileOpenChange: (open: boolean) => void
 }) {
+  // Close the sheet when the window gets wide, where the column shows.
+  React.useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)")
+    const onWide = () => wide.matches && onMobileOpenChange(false)
+    wide.addEventListener("change", onWide)
+    return () => wide.removeEventListener("change", onWide)
+  }, [onMobileOpenChange])
+
+  // In the sheet, every action closes the sheet first.
+  function closing<A extends unknown[]>(action: (...args: A) => void) {
+    return (...args: A) => {
+      onMobileOpenChange(false)
+      action(...args)
+    }
+  }
+
+  return (
+    <>
+      <aside
+        className={cn(
+          "hidden w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground",
+          !collapsed && "md:flex"
+        )}
+      >
+        <SidebarBody
+          {...props}
+          title={
+            <>
+              <span className="flex-1">Open Crypto Agent</span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Hide the sidebar"
+                title="Hide the sidebar"
+                onClick={onCollapse}
+              >
+                <PanelLeftCloseIcon />
+              </Button>
+            </>
+          }
+        />
+      </aside>
+      <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
+        <SheetContent
+          side="left"
+          className="w-72 gap-0 bg-sidebar p-0 text-sidebar-foreground md:hidden"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            // The menu button is not a sheet trigger, so put the focus
+            // back on it here. Skip if a dialog took the focus.
+            event.preventDefault()
+            const active = document.activeElement
+            if (active === null || active === document.body)
+              document
+                .querySelector<HTMLElement>("[data-sidebar-trigger]")
+                ?.focus()
+          }}
+        >
+          <SidebarBody
+            {...props}
+            title={<SheetTitle>Open Crypto Agent</SheetTitle>}
+            onSelect={closing(props.onSelect)}
+            onCreate={closing(props.onCreate)}
+            onRename={closing(props.onRename)}
+            onDelete={closing(props.onDelete)}
+            onSecrets={closing(props.onSecrets)}
+            onBots={closing(props.onBots)}
+          />
+        </SheetContent>
+      </Sheet>
+    </>
+  )
+}
+
+function SidebarBody({
+  title,
+  agents,
+  selectedId,
+  failed = false,
+  onSelect,
+  onCreate,
+  onRename,
+  onDelete,
+  onSecrets,
+  onBots,
+  runningBots,
+}: SidebarProps & { title: React.ReactNode }) {
   // Without a coordinator, "New agent" starts with one, because the
   // coordinator is where a person starts.
   const hasCoordinator = agents?.some((a) => a.role === "coordinator")
   return (
-    <aside className="hidden w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
-      <div className="px-4 py-3 font-semibold">Open Crypto Agent</div>
+    <>
+      <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4 font-semibold">
+        {title}
+      </div>
       <div className="px-2">
         <Button
           variant="ghost"
@@ -118,7 +215,7 @@ export function AppSidebar({
           Secrets
         </Button>
       </div>
-    </aside>
+    </>
   )
 }
 
@@ -152,7 +249,7 @@ function SidebarSection({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="mr-0.5 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+          className="mr-0.5 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
           aria-label={`New ${info.label.toLowerCase()}`}
           title={`New ${info.label.toLowerCase()}`}
           onClick={() => onCreate(role)}
@@ -235,7 +332,7 @@ function SidebarItem({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="mr-0.5 shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            className="mr-0.5 shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
             aria-label={`Actions for ${agent.name}`}
             title="Rename or delete"
           >

@@ -4,6 +4,8 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CopyIcon,
+  MenuIcon,
+  PanelLeftOpenIcon,
   PlusIcon,
   SquareIcon,
 } from "lucide-react"
@@ -132,12 +134,18 @@ export function ChatScreen({
   onChange,
   onStatus,
   onCreate,
+  sidebarCollapsed,
+  onOpenSidebar,
 }: {
   agent: Agent | null
   onChange: (agent: Agent) => void
   /** The live status of the agent changed. */
   onStatus?: (id: string, status: string) => void
   onCreate: () => void
+  /** The sidebar is hidden on wide screens. */
+  sidebarCollapsed: boolean
+  /** Show the sidebar: the column on wide screens, else the sheet. */
+  onOpenSidebar: (wide: boolean) => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
@@ -225,6 +233,22 @@ export function ChatScreen({
     }
   }
 
+  // The setting that is saving now. Its select is turned off until then.
+  const [saving, setSaving] = React.useState<Setting | null>(null)
+
+  async function save(changes: AgentChanges, what: Setting) {
+    if (id === null) return
+    setSaving(what)
+    setError(null)
+    try {
+      onChange(await updateAgent(id, changes))
+    } catch (e) {
+      setError(`Could not change the ${what}: ${(e as Error).message}`)
+    } finally {
+      setSaving(null)
+    }
+  }
+
   async function stop() {
     if (id === null) return
     setError(null)
@@ -247,8 +271,11 @@ export function ChatScreen({
       <Header
         agent={agent}
         status={status}
-        onChange={onChange}
-        onError={setError}
+        saving={saving}
+        onSave={save}
+        menu={
+          <SidebarButtons collapsed={sidebarCollapsed} onOpen={onOpenSidebar} />
+        }
       />
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
@@ -339,6 +366,11 @@ export function ChatScreen({
               ? `Message the ${ROLE_INFO[agent.role].label.toLowerCase()}...`
               : "Create a coordinator to start chatting"
           }
+          controls={
+            agent && (
+              <ModelControls agent={agent} saving={saving} onSave={save} />
+            )
+          }
           footer={usage && <UsageLabel usage={usage} />}
         />
       </div>
@@ -362,48 +394,122 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
   )
 }
 
+/** What a setting changes. The name is for error messages. */
+type Setting = "model" | "effort" | "schedule"
+
+type SaveSetting = (changes: AgentChanges, what: Setting) => Promise<void>
+
+/**
+ * Opens the sidebar: the sheet on narrow screens, and the column on wide
+ * screens when it is hidden.
+ */
+function SidebarButtons({
+  collapsed,
+  onOpen,
+}: {
+  collapsed: boolean
+  onOpen: (wide: boolean) => void
+}) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="-ml-1.5 md:hidden"
+        data-sidebar-trigger
+        aria-label="Open the agent list"
+        title="Open the agent list"
+        onClick={() => onOpen(false)}
+      >
+        <MenuIcon />
+      </Button>
+      {collapsed && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-ml-1.5 hidden md:inline-flex"
+          aria-label="Show the sidebar"
+          title="Show the sidebar"
+          onClick={() => onOpen(true)}
+        >
+          <PanelLeftOpenIcon />
+        </Button>
+      )}
+    </>
+  )
+}
+
 function Header({
   agent,
   status,
-  onChange,
-  onError,
+  saving,
+  onSave,
+  menu,
 }: {
   agent: Agent | null
   status: string
-  onChange: (agent: Agent) => void
-  onError: (message: string | null) => void
+  saving: Setting | null
+  onSave: SaveSetting
+  /** The buttons that open the sidebar. */
+  menu: React.ReactNode
 }) {
   if (!agent) {
     return (
-      <header className="flex h-12 items-center gap-3 border-b px-4">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+        {menu}
         <h1 className="font-medium">Coordinator</h1>
         <span className="text-sm text-muted-foreground">None yet</span>
       </header>
     )
   }
   return (
-    <AgentHeader
-      agent={agent}
-      status={status}
-      onChange={onChange}
-      onError={onError}
-    />
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+      {menu}
+      <h1 className="min-w-0 truncate font-medium" title={agent.name}>
+        {agent.name}
+      </h1>
+      <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
+        {ROLE_INFO[agent.role].label}
+      </span>
+      {agent.harness && (
+        <span className="hidden items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground lg:flex">
+          <HarnessIcon id={agent.harness} className="size-4" />
+          {harnessInfo(agent.harness).label}
+        </span>
+      )}
+      <span
+        className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"
+        data-testid="agent-status"
+      >
+        <AgentStatusIcon status={status} />
+        {statusLabel(status)}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <ScheduleSelect
+          value={agent.schedule}
+          onChange={(schedule) => void onSave({ schedule }, "schedule")}
+          disabled={saving === "schedule"}
+          size="sm"
+          align="end"
+          compact
+        />
+      </div>
+    </header>
   )
 }
 
-/** What a header setting changes. The name is for error messages. */
-type Setting = "model" | "effort" | "schedule"
-
-function AgentHeader({
+/**
+ * The model and effort pickers under the message box, like in most chat
+ * apps.
+ */
+function ModelControls({
   agent,
-  status,
-  onChange,
-  onError,
+  saving,
+  onSave,
 }: {
   agent: Agent
-  status: string
-  onChange: (agent: Agent) => void
-  onError: (message: string | null) => void
+  saving: Setting | null
+  onSave: SaveSetting
 }) {
   const [models, setModels] = React.useState<Model[]>([])
   const [harness, setHarness] = React.useState<Harness>()
@@ -434,96 +540,62 @@ function AgentHeader({
       ? listed
       : [currentEffort, ...listed]
 
-  // The setting that is saving now. Its select is turned off until then.
-  const [saving, setSaving] = React.useState<Setting | null>(null)
-
-  async function save(changes: AgentChanges, what: Setting) {
-    setSaving(what)
-    onError(null)
-    try {
-      onChange(await updateAgent(agent.id, changes))
-    } catch (e) {
-      onError(`Could not change the ${what}: ${(e as Error).message}`)
-    } finally {
-      setSaving(null)
-    }
-  }
+  const trigger =
+    "min-w-0 border-none bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent"
 
   return (
-    <header className="flex h-12 items-center gap-3 border-b px-4">
-      <h1 className="truncate font-medium">{agent.name}</h1>
-      <span className="text-sm text-muted-foreground">
-        {ROLE_INFO[agent.role].label}
-      </span>
-      {agent.harness && (
-        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <HarnessIcon id={agent.harness} className="size-4" />
-          {harnessInfo(agent.harness).label}
-        </span>
-      )}
-      <span
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        data-testid="agent-status"
+    <div className="flex min-w-0 items-center">
+      <Select
+        value={current}
+        onValueChange={(value) =>
+          void onSave(
+            { model: value === DEFAULT_MODEL ? null : value },
+            "model"
+          )
+        }
+        disabled={saving === "model"}
       >
-        <AgentStatusIcon status={status} />
-        {statusLabel(status)}
-      </span>
-      <div className="ml-auto flex items-center gap-2">
-        <ScheduleSelect
-          value={agent.schedule}
-          onChange={(schedule) => void save({ schedule }, "schedule")}
-          disabled={saving === "schedule"}
-          size="sm"
-          align="end"
-        />
+        <SelectTrigger size="sm" aria-label="Model" className={trigger}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="start">
+          <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+          {options.map((m) => (
+            <SelectItem key={m.id} value={m.id}>
+              {m.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {efforts.length > 0 && (
         <Select
-          value={current}
+          value={currentEffort}
           onValueChange={(value) =>
-            void save(
-              { model: value === DEFAULT_MODEL ? null : value },
-              "model"
+            void onSave(
+              { effort: value === DEFAULT_EFFORT ? null : value },
+              "effort"
             )
           }
-          disabled={saving === "model"}
+          disabled={saving === "effort"}
         >
-          <SelectTrigger size="sm" aria-label="Model">
+          <SelectTrigger
+            size="sm"
+            aria-label="Reasoning effort"
+            className={trigger}
+          >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent align="end">
-            <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
-            {options.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                {m.name}
+          <SelectContent align="start">
+            <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
+            {efforts.map((e) => (
+              <SelectItem key={e} value={e}>
+                {effortLabel(e)} effort
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {efforts.length > 0 && (
-          <Select
-            value={currentEffort}
-            onValueChange={(value) =>
-              void save(
-                { effort: value === DEFAULT_EFFORT ? null : value },
-                "effort"
-              )
-            }
-            disabled={saving === "effort"}
-          >
-            <SelectTrigger size="sm" aria-label="Reasoning effort">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
-              {efforts.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {effortLabel(e)} effort
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    </header>
+      )}
+    </div>
   )
 }
 
@@ -577,7 +649,7 @@ function MessageActions({
   return (
     <div
       className={cn(
-        "flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100",
+        "flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
         align === "end" && "justify-end"
       )}
     >
@@ -651,21 +723,26 @@ function tokens(count: number): string {
 function UsageLabel({ usage }: { usage: Usage }) {
   const parts: string[] = []
   const { context_tokens: used, context_window: size, cost_usd: cost } = usage
+  // The short form for phones: only how full the context is.
+  let short: string | null = null
   if (used !== null && size) {
     const percent = Math.round((used / size) * 100)
+    short = `${percent}%`
     parts.push(`Context ${tokens(used)} / ${tokens(size)} (${percent}%)`)
   } else if (used !== null) {
     parts.push(`Context ${tokens(used)}`)
   }
   if (cost !== null) parts.push(`$${cost.toFixed(2)}`)
   if (parts.length === 0) return null
+  const full = parts.join(" · ")
   return (
     <span
-      className="text-xs text-muted-foreground tabular-nums"
+      className="text-xs whitespace-nowrap text-muted-foreground tabular-nums"
       data-testid="usage"
-      title="Context window used by the last turn, and the cost of this chat"
+      title={`${full}. Context window used by the last turn, and the cost of this chat.`}
     >
-      {parts.join(" · ")}
+      <span className="hidden sm:inline">{full}</span>
+      {short !== null && <span className="sm:hidden">{short}</span>}
     </span>
   )
 }
@@ -675,6 +752,7 @@ function PromptInput({
   onStop,
   disabled = false,
   placeholder,
+  controls,
   footer,
 }: {
   onSend: (text: string) => Promise<void>
@@ -682,7 +760,9 @@ function PromptInput({
   onStop?: () => Promise<void>
   disabled?: boolean
   placeholder: string
-  /** Shown at the bottom left, like the context use. */
+  /** Shown at the bottom left, like the model and effort. */
+  controls?: React.ReactNode
+  /** Shown at the bottom right, before the buttons, like the context use. */
   footer?: React.ReactNode
 }) {
   const [stopping, setStopping] = React.useState(false)
@@ -727,35 +807,42 @@ function PromptInput({
           placeholder={placeholder}
           aria-label="Message"
         />
-        <InputGroupAddon align="block-end">
-          {footer}
-          {onStop && (
+        <InputGroupAddon align="block-end" className="gap-2">
+          {controls}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {footer}
+            {onStop && (
+              <InputGroupButton
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                className="rounded-full"
+                disabled={stopping}
+                aria-label="Stop"
+                title="Stop the agent"
+                onClick={() => {
+                  setStopping(true)
+                  void onStop().finally(() => setStopping(false))
+                }}
+              >
+                {stopping ? (
+                  <Spinner />
+                ) : (
+                  <SquareIcon className="fill-current" />
+                )}
+              </InputGroupButton>
+            )}
             <InputGroupButton
-              type="button"
-              variant="outline"
+              type="submit"
+              variant="default"
               size="icon-sm"
-              className="ml-auto rounded-full"
-              disabled={stopping}
-              aria-label="Stop"
-              title="Stop the agent"
-              onClick={() => {
-                setStopping(true)
-                void onStop().finally(() => setStopping(false))
-              }}
+              className="rounded-full"
+              disabled={!canSend}
+              aria-label="Send"
             >
-              {stopping ? <Spinner /> : <SquareIcon className="fill-current" />}
+              {sending ? <Spinner /> : <ArrowUpIcon />}
             </InputGroupButton>
-          )}
-          <InputGroupButton
-            type="submit"
-            variant="default"
-            size="icon-sm"
-            className={cn("rounded-full", !onStop && "ml-auto")}
-            disabled={!canSend}
-            aria-label="Send"
-          >
-            {sending ? <Spinner /> : <ArrowUpIcon />}
-          </InputGroupButton>
+          </div>
         </InputGroupAddon>
       </InputGroup>
     </form>
