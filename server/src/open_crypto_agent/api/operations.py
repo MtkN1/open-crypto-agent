@@ -8,11 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.api import services
-from open_crypto_agent.backup import BackupResult, backup
 from open_crypto_agent.environment import find_tools, git_remote
 from open_crypto_agent.secrets_store import KINDS, SecretStore
 
 if TYPE_CHECKING:
+    from open_crypto_agent.backup import BackupResult
     from open_crypto_agent.bots import BotInfo, Bots
 
 
@@ -148,17 +148,14 @@ def environment(request: Request) -> EnvironmentOut:
         workspace=str(workspace),
         tools=[ToolOut(**asdict(t)) for t in find_tools()],
         git_remote=git_remote(workspace),
-        last_backup=_backup_out(state.last_backup),
+        last_backup=_backup_out(state.backups.last),
     )
 
 
 @router.post("/api/backup")
 def back_up_now(request: Request) -> BackupOut:
     """Commit and push the workspace now."""
-    state = services(request)
-    result = backup(state.config.workspace, state.secrets.hidden_values())
-    state.last_backup = result
-    return BackupOut(**asdict(result))
+    return BackupOut(**asdict(services(request).backups.run()))
 
 
 class BotOut(BaseModel):

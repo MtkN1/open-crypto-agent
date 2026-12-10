@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,7 +15,7 @@ from omnigent_client import OmnigentClient
 from open_crypto_agent.agents import Agents, Transports
 from open_crypto_agent.api import agents as agent_routes
 from open_crypto_agent.api import operations as operation_routes
-from open_crypto_agent.backup import BackupError, BackupResult, backup, ensure_repo
+from open_crypto_agent.backup import BackupError, Backups, ensure_repo
 from open_crypto_agent.bots import BotError, Bots, NoBotError
 from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
 from open_crypto_agent.mcp_tools import (
@@ -80,8 +80,8 @@ class Services:
     secrets: SecretStore
     bots: Bots
     scheduler: Scheduler
+    backups: Backups
     mcp_app: ASGIApp
-    last_backup: BackupResult | None = field(default=None)
 
 
 def create_app(config: AppConfig) -> FastAPI:
@@ -147,6 +147,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             agents=agents,
             secrets=secrets,
             bots=bots,
+            backups=Backups(config.workspace, secrets.hidden_values),
             scheduler=Scheduler(
                 lambda: agents, clock=config.clock, agents_dir=config.agents_dir
             ),
@@ -183,13 +184,10 @@ async def _back_up_often(state: Services) -> None:
     while True:
         await asyncio.sleep(BACKUP_INTERVAL)
         try:
-            result = await asyncio.to_thread(
-                backup, state.config.workspace, state.secrets.hidden_values()
-            )
+            result = await asyncio.to_thread(state.backups.run)
         except BackupError as error:
             log.warning("backup failed: %s", error)
             continue
-        state.last_backup = result
         log.info("backup: %s", result.message)
 
 
