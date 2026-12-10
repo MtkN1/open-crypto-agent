@@ -65,15 +65,15 @@ mise run start ~/crypto-agent
 Then open http://localhost:8000 and create a coordinator. It asks you a few
 questions to get you started (see "Onboarding").
 
-Every 30 minutes, the app commits all changes in the workspace and pushes
-them to your workspace repository. It never pushes saved secret values
-(see "Secrets, bots, and backups").
+The agents commit their work in the workspace and push it to your
+workspace repository. Before they push, they check that no saved secret
+value is in the commits (see "Secrets, bots, and backups").
 
 To stop everything, run `mise run stop`.
 
 Without GitHub, you can also use an empty local folder
-(`mkdir ~/crypto-agent`). The app makes it a Git repository, but it does
-not push anywhere.
+(`mkdir ~/crypto-agent`). The agents make it a Git repository, but they
+do not push anywhere.
 
 ## Layout
 
@@ -395,11 +395,12 @@ a bot, start it again with its saved command, or remove it from the list.
 Bots that an agent runs some other way (in its own shell, or on another
 server) are not in this list.
 
-The workspace is a Git repository. When the app starts, it runs `git init`
-in the workspace if it is not a repository. Every 30 minutes it commits all
-changes and pushes to the `origin` remote, if there is one. It does not
-commit or push if a saved secret value is in the changes or in the commits
-to push.
+The workspace is a Git repository. The app does not commit or push it.
+`agents/OPERATIONS.md` tells the agents to commit their work and push it
+to the `origin` remote. Before they push, they run a short check that reads
+the saved secrets from the API and looks for their values in the commits
+to push. It prints only `clean` or `found`, so the values do not reach the
+model.
 
 ### MCP tools for agents
 
@@ -417,11 +418,6 @@ agents run"). Workers do not get it.
 | `set_schedule` | Turn an agent's scheduled runs on or off, or change `every_minutes` |
 | `send_to_agent` | Send a message to an agent. It does not wait for the answer |
 | `read_agent` | The status and the last messages of an agent |
-
-The number of workers has a limit (5 by default). `create_agent` fails for
-a worker when the limit is reached. A person can still create more workers
-in the app. To change the limit, start the app with
-`python -m open_crypto_agent --workspace <folder> --max-workers <n>`.
 
 The MCP server only takes requests for `127.0.0.1` or `localhost`, so it
 does not work from other machines, even with `--host 0.0.0.0`.
@@ -468,8 +464,6 @@ does not show the `[Onboarding]` message.
 | `PUT` | `/api/secrets/{name}` | Save a secret: `{"kind": "exchange", "venue": "binance", "note": "...", "values": {"api_key": "...", "api_secret": "..."}}`. The name is lowercase letters, digits, and dashes |
 | `DELETE` | `/api/secrets/{name}` | Delete a secret. Returns `204` |
 | `GET` | `/api/secrets/{name}/values` | `{"name": "...", "kind": "...", "venue": "...", "values": {...}}`. Only from this machine, else `403` |
-| `GET` | `/api/backup` | `{"git_remote": "...", "last": {"committed": true, "pushed": true, "message": "..."}}`. `git_remote` is the `origin` URL of the workspace, or `null`. `last` is `null` before the first backup |
-| `POST` | `/api/backup` | Commit and push the workspace now |
 | `GET` | `/api/bots` | The bots and their status |
 | `PUT` | `/api/bots/{name}` | Start or restart a bot: `{"folder": "strategies/x", "command": ["uv", "run", "bot.py"]}`. Only from this machine |
 | `POST` | `/api/bots/{name}/start` | Start a bot again with its saved folder and command |

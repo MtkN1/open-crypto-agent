@@ -40,10 +40,7 @@ With [CCXT](https://github.com/ccxt/ccxt), `api_key` is `apiKey`,
   secret store (AWS Secrets Manager, Google Cloud Secret Manager). Do not
   put them in an image, a file, or a command line that is logged.
 
-## Tools on this machine
-
-Check the tools and logins you need yourself, for example with
-`command -v docker` or `gh auth status`.
+Check the tools and logins you need yourself, like `gh auth status`.
 
 ## Bots
 
@@ -84,15 +81,22 @@ ask before you start it again.
 
 ## Backup
 
-The workspace is a Git repository. Commit your work with a short message
-when you finish a step. The app commits anything left and pushes to the
-`origin` remote every 30 minutes. It does not push if a secret value is in
-the changes.
+The workspace is a Git repository (if not, `git init`). The app does not
+commit or push. When you finish a step, commit with a short message and
+push to `origin`. A pushed secret cannot be taken back, so first run this.
+It prints `clean` or `found`, never a value:
 
 ```sh
-curl -s http://127.0.0.1:8000/api/backup            # the origin remote and the last backup
-curl -s -X POST http://127.0.0.1:8000/api/backup    # back up now
+python3 - <<'EOF'
+import json,subprocess as sp,urllib.request as r
+g=lambda p:json.load(r.urlopen("http://127.0.0.1:8000/api/secrets"+p))
+v=[x for s in g("") for k,x in g("/"+s["name"]+"/values")["values"].items() if x and k!="address"]
+d=sp.run("git log -p --branches --not --remotes".split(),capture_output=True,text=True).stdout
+print("found" if any(x in d for x in v) else "clean")
+EOF
 ```
+
+On `found`, remove the value from the files and the unpushed commits.
 
 If the workspace has no `origin` remote, the coordinator asks the person
 where to back it up. If `gh` is on this machine and logged in, offer to

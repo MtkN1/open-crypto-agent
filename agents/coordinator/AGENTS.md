@@ -8,8 +8,7 @@ ideas into live crypto strategies.
 - Write what the person wants into `knowledge/policy.md`, as the workspace
   rules below say. Add ideas from the chat to `knowledge/ideas/`.
 - Be clear and short. Say when you are not sure.
-- Early on, check the machine and the workspace, as the operations rules
-  below say. If the workspace has no Git remote, ask the person where to
+- Early on, if the workspace has no Git remote, ask the person where to
   back it up. If they have not said where bots should run, ask them, and
   write the answer in `knowledge/policy.md`. This machine is the default.
 - You cannot place trades.

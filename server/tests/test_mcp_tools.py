@@ -10,10 +10,10 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import APP_URL, LOCAL
+from conftest import LOCAL
 from fastapi.testclient import TestClient
 from open_crypto_agent.errors import AgentError
-from open_crypto_agent.mcp_tools import Limits, build_mcp, pick_harness, tools_version
+from open_crypto_agent.mcp_tools import build_mcp, pick_harness, tools_version
 from support.omnigent import OmnigentEmulator, connect
 
 if TYPE_CHECKING:
@@ -178,18 +178,6 @@ def test_agents_cannot_create_coordinators(
     assert omnigent.created == []
 
 
-def test_worker_limit_counts_the_sessions_in_omnigent(
-    make_app: Callable[..., FastAPI], omnigent: OmnigentEmulator
-) -> None:
-    omnigent.add_session(WORKER)
-    omnigent.add_session(WORKER)
-    with TestClient(make_app(max_workers=2), base_url=APP_URL, client=LOCAL) as client:
-        result = call(client, "create_agent", role="worker", name="three")
-        research = result_data(call(client, "create_agent", role="research", name="r"))
-    assert "the limit is 2" in error_text(result)
-    assert research["role"] == "research"
-
-
 def test_send_and_read(client: TestClient, omnigent: OmnigentEmulator) -> None:
     w1 = omnigent.add_session(WORKER)
     sent = result_data(call(client, "send_to_agent", agent_id=w1, text="go"))
@@ -230,9 +218,9 @@ def test_other_hosts_are_refused(make_app: Callable[..., FastAPI]) -> None:
 
 @pytest.mark.anyio
 async def test_tools_version_changes_with_the_tools() -> None:
-    mcp = build_mcp(lambda: None, Limits())  # ty: ignore[invalid-argument-type]
+    mcp = build_mcp(lambda: None)  # ty: ignore[invalid-argument-type]
     version = await tools_version(mcp)
-    assert await tools_version(build_mcp(lambda: None, Limits())) == version  # ty: ignore[invalid-argument-type]
+    assert await tools_version(build_mcp(lambda: None)) == version  # ty: ignore[invalid-argument-type]
 
     @mcp.tool()
     async def ping() -> str:

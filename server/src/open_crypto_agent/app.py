@@ -14,16 +14,9 @@ from omnigent_client import OmnigentClient
 from open_crypto_agent.agents import Agents, Transports
 from open_crypto_agent.api import agents as agent_routes
 from open_crypto_agent.api import operations as operation_routes
-from open_crypto_agent.backup import BackupError, Backups, ensure_repo
 from open_crypto_agent.bots import BotError, Bots, NoBotError
 from open_crypto_agent.errors import AgentError, NoAgentError, OmnigentUnavailableError
-from open_crypto_agent.mcp_tools import (
-    DEFAULT_MAX_WORKERS,
-    Limits,
-    build_mcp,
-    mcp_url,
-    tools_version,
-)
+from open_crypto_agent.mcp_tools import build_mcp, mcp_url, tools_version
 from open_crypto_agent.scheduler import Scheduler
 from open_crypto_agent.secrets_store import (
     NoSecretError,
@@ -41,8 +34,6 @@ if TYPE_CHECKING:
 DEFAULT_OMNIGENT_URL = "http://127.0.0.1:6767"
 AGENTS_DIR = REPO_ROOT / "agents"
 CLIENT_DIST = REPO_ROOT / "client" / "dist"
-BACKUP_INTERVAL = 30 * 60
-"""Seconds between two backups of the workspace."""
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +51,6 @@ class AppConfig:
 
     workspace: Path
     port: int = DEFAULT_PORT
-    max_workers: int = DEFAULT_MAX_WORKERS
     omnigent_url: str = DEFAULT_OMNIGENT_URL
     agents_dir: Path = AGENTS_DIR
     config_dir: Path | None = None
@@ -78,7 +68,6 @@ class Services:
     secrets: SecretStore
     bots: Bots
     scheduler: Scheduler
-    backups: Backups
     mcp_app: ASGIApp
 
 
@@ -91,7 +80,6 @@ def create_app(config: AppConfig) -> FastAPI:
     app.exception_handler(AgentError)(agent_error)
     app.exception_handler(SecretError)(secret_error)
     app.exception_handler(BotError)(bot_error)
-    app.exception_handler(BackupError)(backup_error)
     app.include_router(agent_routes.router)
     app.include_router(operation_routes.router)
     # Keep this after all API routes.
@@ -105,28 +93,19 @@ def create_app(config: AppConfig) -> FastAPI:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Start the parts of the app, and stop them when the app stops.
 
-    This opens the secrets and the bots, makes the workspace a Git
-    repository, connects to Omnigent, and starts the MCP tools. In the
-    background, it backs up the workspace every :data:`BACKUP_INTERVAL`
-    seconds, wakes agents on their schedule (see ``scheduler.py``), and
-    installs the agents again once, so the agents that already run get the
-    new tools and prompts of this version of the app (see
-    :meth:`Agents.update_installed`).
+    This opens the secrets and the bots, connects to Omnigent, and starts
+    the MCP tools. In the background, it wakes agents on their schedule
+    (see ``scheduler.py``), and installs the agents again once, so the
+    agents that already run get the new tools and prompts of this version
+    of the app (see :meth:`Agents.update_installed`).
     """
     config: AppConfig = app.state.config
     folder = config.config_dir or config_dir()
     secrets = SecretStore(folder / "secrets.json")
     bots = Bots(config.workspace, folder / "bots")
-    try:
-        if ensure_repo(config.workspace):
-            log.info("made the workspace a Git repository: %s", config.workspace)
-    except BackupError as error:
-        log.warning("the workspace is not a Git repository: %s", error)
     # A new MCP server each time the app starts: its session manager runs
     # only once.
-    mcp = build_mcp(
-        lambda: app.state.services.agents, Limits(max_workers=config.max_workers)
-    )
+    mcp = build_mcp(lambda: app.state.services.agents)
     transports = config.omnigent or Transports()
     async with OmnigentClient(
         base_url=config.omnigent_url, transport=transports.client
@@ -145,7 +124,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             agents=agents,
             secrets=secrets,
             bots=bots,
-            backups=Backups(config.workspace, secrets.hidden_values),
             scheduler=Scheduler(
                 lambda: agents, clock=config.clock, agents_dir=config.agents_dir
             ),
@@ -153,7 +131,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
         app.state.services = state
         tasks = [
-            asyncio.create_task(_back_up_often(state)),
             asyncio.create_task(state.scheduler.run()),
             asyncio.create_task(_update_installed(agents)),
         ]
@@ -176,17 +153,6 @@ async def _update_installed(agents: Agents) -> None:
         return
     if names:
         log.info("installed the agents again: %s", ", ".join(names))
-
-
-async def _back_up_often(state: Services) -> None:
-    while True:
-        await asyncio.sleep(BACKUP_INTERVAL)
-        try:
-            result = await asyncio.to_thread(state.backups.run)
-        except BackupError as error:
-            log.warning("backup failed: %s", error)
-            continue
-        log.info("backup: %s", result.message)
 
 
 async def _mcp(scope: Scope, receive: Receive, send: Send) -> None:
@@ -217,10 +183,6 @@ async def secret_error(_request: Request, error: SecretError) -> JSONResponse:
 async def bot_error(_request: Request, error: BotError) -> JSONResponse:
     status = 404 if isinstance(error, NoBotError) else 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
-
-
-async def backup_error(_request: Request, error: BackupError) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": str(error)})
 
 
 fallback = APIRouter()

@@ -1,4 +1,4 @@
-"""The routes for operations: secrets, backups, and bots."""
+"""The routes for operations: secrets and bots."""
 
 import ipaddress
 from dataclasses import asdict
@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.api import services
-from open_crypto_agent.backup import git_remote
 from open_crypto_agent.secrets_store import KINDS, SecretStore
 
 if TYPE_CHECKING:
@@ -113,34 +112,6 @@ def read_secret(name: str, request: Request) -> SecretValuesOut:
     Agents and bots call this. The web client never does.
     """
     return SecretValuesOut(**asdict(_secrets(request).get(name)))
-
-
-class BackupOut(BaseModel):
-    committed: bool
-    pushed: bool
-    message: str
-
-
-class BackupStatusOut(BaseModel):
-    git_remote: str | None
-    last: BackupOut | None
-
-
-@router.get("/api/backup")
-def backup_status(request: Request) -> BackupStatusOut:
-    """Return the Git remote of the workspace and the last backup."""
-    state = services(request)
-    last = state.backups.last
-    return BackupStatusOut(
-        git_remote=git_remote(state.config.workspace),
-        last=None if last is None else BackupOut(**asdict(last)),
-    )
-
-
-@router.post("/api/backup")
-def back_up_now(request: Request) -> BackupOut:
-    """Commit and push the workspace now."""
-    return BackupOut(**asdict(services(request).backups.run()))
 
 
 class BotOut(BaseModel):
