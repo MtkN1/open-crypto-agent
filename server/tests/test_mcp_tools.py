@@ -211,3 +211,11 @@ async def test_tools_version_changes_with_the_tools() -> None:
         return "pong"
 
     assert await tools_version(mcp) != version
+
+
+def test_tools_say_when_omnigent_is_down(
+    client: TestClient, omnigent: OmnigentEmulator
+) -> None:
+    omnigent.go_down()
+    text = error_text(call(client, "list_agents"))
+    assert "Omnigent did not answer" in text

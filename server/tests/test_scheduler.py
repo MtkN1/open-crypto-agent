@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from pathlib import Path
 
 import pytest
-from open_crypto_agent.agents import AgentError, AgentInfo, Schedule
+from open_crypto_agent import scheduler as scheduler_module
+from open_crypto_agent.agents import (
+    AgentError,
+    AgentInfo,
+    OmnigentUnavailableError,
+    Schedule,
+)
 from open_crypto_agent.scheduler import Scheduler, read_steps, wake_message
 
 pytestmark = pytest.mark.anyio
@@ -178,3 +185,23 @@ async def test_sends_the_steps_of_the_role(tmp_path: Path) -> None:
     assert sent["w1"].endswith("\n\n1. Test one change.\n")
     # A role with no steps gets the short message.
     assert '"Scheduled runs"' in sent["c1"]
+
+
+async def test_run_logs_one_line_when_omnigent_is_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Down(Agents):
+        async def list_all(self, role: str | None = None) -> list[AgentInfo]:  # noqa: ARG002
+            what, reason = "list the agents", "connection refused"
+            raise OmnigentUnavailableError(what, reason)
+
+    async def stop(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(scheduler_module.asyncio, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await Scheduler(Down).run()
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert "connection refused" in record.getMessage()
+    assert record.exc_info is None

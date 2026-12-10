@@ -342,3 +342,40 @@ async def test_startup_installs_the_agents_again(
     assert omnigent.created == []
     # The app made the workspace a Git repository.
     assert (workspace / ".git").is_dir()
+
+
+def test_omnigent_down_is_502_with_a_message(
+    client: TestClient, omnigent: OmnigentEmulator
+) -> None:
+    agent = create(client)
+    omnigent.go_down()
+    responses = [
+        client.get("/api/agents"),
+        client.get("/api/harnesses"),
+        client.get(f"/api/agents/{agent['id']}"),
+        client.get(f"/api/agents/{agent['id']}/stream"),
+        client.post(
+            "/api/agents", json={"role": "worker", "harness": "x", "name": "X"}
+        ),
+    ]
+    assert [r.status_code for r in responses] == [HTTPStatus.BAD_GATEWAY] * 5
+    detail = responses[0].json()["detail"]
+    assert detail.startswith("Omnigent did not answer when the app tried to list")
+    assert detail.endswith("Check that it runs (pitchfork logs omnigent).")
+    omnigent.come_back()
+    assert client.get("/api/agents").status_code == HTTPStatus.OK
+
+
+def test_an_omnigent_server_error_is_502(
+    client: TestClient, omnigent: OmnigentEmulator
+) -> None:
+    agent = create(client)
+    url = f"/api/agents/{agent['id']}"
+    omnigent.fail_next(500)
+    listed = client.get("/api/agents")
+    # The rename fails after the agent was found.
+    omnigent.fail_next_on("PATCH")
+    renamed = client.patch(url, json={"name": "New"})
+    assert listed.status_code == HTTPStatus.BAD_GATEWAY
+    assert renamed.status_code == HTTPStatus.BAD_GATEWAY
+    assert "rename the agent" in renamed.json()["detail"]

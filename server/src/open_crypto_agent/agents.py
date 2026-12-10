@@ -10,9 +10,11 @@ import io
 import json
 import re
 import tarfile
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+import httpx  # omnigent-client uses it, so it is always there.
 import httpx2
 from omnigent.server.schemas import (
     HeartbeatEvent,
@@ -31,10 +33,9 @@ from omnigent_client import OmnigentError
 from open_crypto_agent.onboarding import ONBOARDING_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Sequence
+    from collections.abc import AsyncGenerator, AsyncIterator, Sequence
     from pathlib import Path
 
-    import httpx
     from omnigent_client import OmnigentClient
 
 ROLES = ("coordinator", "research", "worker")
@@ -311,6 +312,31 @@ class Transports:
 
 class AgentError(Exception):
     """Something the web client should show to the person."""
+
+
+class OmnigentUnavailableError(AgentError):
+    """Omnigent did not answer, or failed on its side.
+
+    The API answers ``502`` for this, not ``400``: the person did nothing
+    wrong, but Omnigent may not be running.
+    """
+
+    def __init__(self, what: str, reason: str) -> None:
+        super().__init__(
+            f"Omnigent did not answer when the app tried to {what}: {reason}. "
+            "Check that it runs (pitchfork logs omnigent)."
+        )
+
+
+def _omnigent_error(
+    what: str, status: int | None, text: str, agent_id: str | None
+) -> AgentError:
+    """Return the error for an Omnigent answer with ``status``."""
+    if status is None or status >= httpx2.codes.INTERNAL_SERVER_ERROR:
+        return OmnigentUnavailableError(what, text)
+    if status == httpx2.codes.NOT_FOUND and agent_id is not None:
+        return NoAgentError(agent_id)
+    return AgentError(f"could not {what}: {text}")
 
 
 class NoAgentError(AgentError):
@@ -717,15 +743,44 @@ class Agents:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def _get_json(self, path: str) -> Any:  # noqa: ANN401 - JSON.
-        response = await self._http.get(path)
+    @asynccontextmanager
+    async def _calling(
+        self, what: str, agent_id: str | None = None
+    ) -> AsyncGenerator[None]:
+        """Turn every Omnigent failure in the block into an :class:`AgentError`.
+
+        ``what`` says what the app tried, like ``rename the agent``. A
+        connection error, a timeout, or a ``5xx`` answer is an
+        :class:`OmnigentUnavailableError`. A ``404`` for ``agent_id`` is a
+        :class:`NoAgentError`. Any other ``4xx`` keeps Omnigent's message.
+        """
+        try:
+            yield
+        except OmnigentError as error:
+            raise _omnigent_error(
+                what, error.status_code, str(error), agent_id
+            ) from error
+        except (httpx.TransportError, httpx2.TransportError) as error:
+            raise OmnigentUnavailableError(
+                what, str(error) or type(error).__name__
+            ) from error
+
+    def _check(
+        self, response: httpx2.Response, what: str, agent_id: str | None = None
+    ) -> None:
+        """Raise like :meth:`_calling` if ``response`` is an error."""
         if response.status_code >= httpx2.codes.BAD_REQUEST:
-            msg = f"Omnigent {path} failed: {response.status_code} {response.text}"
-            raise AgentError(msg)
+            text = f"{response.status_code} {response.text}"
+            raise _omnigent_error(what, response.status_code, text, agent_id)
+
+    async def _get_json(self, path: str, what: str) -> Any:  # noqa: ANN401 - JSON.
+        async with self._calling(what):
+            response = await self._http.get(path)
+        self._check(response, what)
         return response.json()
 
     async def _host(self) -> dict[str, Any]:
-        hosts = (await self._get_json("/v1/hosts")).get("hosts") or []
+        hosts = (await self._get_json("/v1/hosts", "list the hosts")).get("hosts") or []
         online = [
             h
             for h in hosts
@@ -742,7 +797,8 @@ class Agents:
         The list is the harnesses of the server's built-in agents, which
         is what the web UI shows when you start a new session.
         """
-        agents = (await self._get_json("/v1/agents")).get("data") or []
+        catalog = await self._get_json("/v1/agents", "list the harnesses")
+        agents = catalog.get("data") or []
         names = sorted(
             {a["harness"] for a in agents if a.get("builtin") and a.get("harness")}
         )
@@ -760,7 +816,8 @@ class Agents:
 
     async def _harness_labels(self) -> dict[str, str]:
         """Return the display names Omnigent has for some harnesses."""
-        response = await self._http.get("/v1/harnesses")
+        async with self._calling("list the harness names"):
+            response = await self._http.get("/v1/harnesses")
         if response.status_code >= httpx2.codes.BAD_REQUEST:
             # Names are nice to have. The list works without them.
             return {}
@@ -774,7 +831,8 @@ class Agents:
         """List the models the host offers for ``harness``."""
         host_id = (await self._host())["host_id"]
         path = f"/v1/hosts/{host_id}/harnesses/{harness}/model-options"
-        response = await self._http.get(path)
+        async with self._calling("list the models"):
+            response = await self._http.get(path)
         if response.status_code >= httpx2.codes.BAD_REQUEST:
             # Some harnesses cannot list models. The client then lets the
             # person keep the harness default.
@@ -795,7 +853,8 @@ class Agents:
 
         The list does not know the model. :meth:`get` returns it.
         """
-        sessions = await self._client.sessions.list(limit=1000)
+        async with self._calling("list the agents"):
+            sessions = await self._client.sessions.list(limit=1000)
         return [
             AgentInfo(
                 id=item.id,
@@ -816,12 +875,8 @@ class Agents:
 
     async def get(self, agent_id: str) -> AgentInfo:
         """Return one agent, with its model."""
-        try:
+        async with self._calling("read the agent", agent_id):
             session = await self._client.sessions.get(agent_id, include_items=False)
-        except OmnigentError as error:
-            if error.status_code == httpx2.codes.NOT_FOUND:
-                raise NoAgentError(agent_id) from error
-            raise
         role = session.labels.get(ROLE_LABEL_KEY)
         if role not in ROLES:
             # Another Omnigent session, not one of ours.
@@ -869,20 +924,21 @@ class Agents:
         _check_effort(harness, effort)
         omnigent_agent_id = await self.install(role, harness)
         host_id = (await self._host())["host_id"]
-        session = await self._client.sessions.create_from_agent_id(
-            omnigent_agent_id,
-            title=name,
-            labels={
-                ROLE_LABEL_KEY: role,
-                HARNESS_LABEL_KEY: harness,
-                **schedule_labels(schedule),
-            },
-            workspace=self._workspace,
-            host_id=host_id,
-            # Set before the harness starts, so a native terminal like
-            # claude-native starts with `--effort <effort>`.
-            reasoning_effort=effort,
-        )
+        async with self._calling("create the agent"):
+            session = await self._client.sessions.create_from_agent_id(
+                omnigent_agent_id,
+                title=name,
+                labels={
+                    ROLE_LABEL_KEY: role,
+                    HARNESS_LABEL_KEY: harness,
+                    **schedule_labels(schedule),
+                },
+                workspace=self._workspace,
+                host_id=host_id,
+                # Set before the harness starts, so a native terminal like
+                # claude-native starts with `--effort <effort>`.
+                reasoning_effort=effort,
+            )
         if model:
             return await self.set_model(session.id, model)
         return await self.get(session.id)
@@ -904,14 +960,13 @@ class Agents:
             mcp_url=self._mcp_url if role in MCP_ROLES else None,
             mcp_version=self._mcp_version,
         )
-        response = await self._http.post(
-            "/v1/agents",
-            files={"bundle": ("bundle.tar.gz", bundle, "application/gzip")},
-        )
-        if response.status_code >= httpx2.codes.BAD_REQUEST:
-            status = response.status_code
-            msg = f"could not install the {role} agent: {status} {response.text}"
-            raise AgentError(msg)
+        what = f"install the {role} agent"
+        async with self._calling(what):
+            response = await self._http.post(
+                "/v1/agents",
+                files={"bundle": ("bundle.tar.gz", bundle, "application/gzip")},
+            )
+        self._check(response, what)
         return str(response.json()["id"])
 
     async def update_installed(self) -> list[str]:
@@ -940,23 +995,23 @@ class Agents:
     async def rename(self, agent_id: str, name: str) -> AgentInfo:
         """Rename an agent."""
         await self.get(agent_id)
-        response = await self._http.patch(
-            f"/v1/sessions/{agent_id}", json={"title": name}
-        )
-        if response.status_code >= httpx2.codes.BAD_REQUEST:
-            status = response.status_code
-            msg = f"could not rename the agent: {status} {response.text}"
-            raise AgentError(msg)
+        what = "rename the agent"
+        async with self._calling(what, agent_id):
+            response = await self._http.patch(
+                f"/v1/sessions/{agent_id}", json={"title": name}
+            )
+        self._check(response, what, agent_id)
         return await self.get(agent_id)
 
     async def set_model(self, agent_id: str, model: str | None) -> AgentInfo:
         """Change the model. ``None`` goes back to the harness default."""
         await self.get(agent_id)
-        # silent: do not add a "[System: model changed]" message to the chat,
-        # which would also start a new turn.
-        await self._client.sessions.set_model_override(
-            agent_id, model_override=model, silent=True
-        )
+        async with self._calling("change the model", agent_id):
+            # silent: do not add a "[System: model changed]" message to the
+            # chat, which would also start a new turn.
+            await self._client.sessions.set_model_override(
+                agent_id, model_override=model, silent=True
+            )
         return await self.get(agent_id)
 
     async def set_effort(self, agent_id: str, effort: str | None) -> AgentInfo:
@@ -969,9 +1024,10 @@ class Agents:
         info = await self.get(agent_id)
         if info.harness is not None:
             _check_effort(info.harness, effort)
-        await self._client.sessions.set_reasoning_effort(
-            agent_id, reasoning_effort=effort
-        )
+        async with self._calling("change the effort", agent_id):
+            await self._client.sessions.set_reasoning_effort(
+                agent_id, reasoning_effort=effort
+            )
         return await self.get(agent_id)
 
     async def set_schedule(
@@ -987,18 +1043,21 @@ class Agents:
             every=info.schedule.every if every is None else every,
         )
         check_every(schedule.every)
-        await self._client.sessions.set_labels(agent_id, schedule_labels(schedule))
+        async with self._calling("change the schedule", agent_id):
+            await self._client.sessions.set_labels(agent_id, schedule_labels(schedule))
         return await self.get(agent_id)
 
     async def delete(self, agent_id: str) -> None:
         """Delete an agent and its chat for good."""
         await self.get(agent_id)
-        await self._client.sessions.delete(agent_id)
+        async with self._calling("delete the agent", agent_id):
+            await self._client.sessions.delete(agent_id)
 
     async def messages(self, agent_id: str) -> list[ChatMessage]:
         """Return the chat history, oldest first."""
         await self.get(agent_id)
-        session = await self._client.sessions.get(agent_id)
+        async with self._calling("read the chat", agent_id):
+            session = await self._client.sessions.get(agent_id)
         return items_to_messages(session.items)
 
     async def send(self, agent_id: str, text: str) -> str:
@@ -1008,20 +1067,24 @@ class Agents:
             "type": "message",
             "data": {"role": "user", "content": [{"type": "input_text", "text": text}]},
         }
-        result = await self._client.sessions.post_event(agent_id, event)
+        async with self._calling("send the message", agent_id):
+            result = await self._client.sessions.post_event(agent_id, event)
         return str(result.get("item_id", ""))
 
     async def interrupt(self, agent_id: str) -> None:
         """Stop the turn that is going on, if there is one."""
         await self.get(agent_id)
-        await self._client.sessions.interrupt(agent_id)
+        async with self._calling("stop the agent", agent_id):
+            await self._client.sessions.interrupt(agent_id)
 
     async def events(self, agent_id: str) -> AsyncIterator[ChatEvent]:
         """Follow an agent live. It does not replay old events.
 
-        Call :meth:`get` first to check that the agent exists.
+        Call :meth:`get` first to check that the agent exists. If Omnigent
+        stops answering, this raises an :class:`AgentError`.
         """
-        async for event in self._client.sessions.stream(agent_id):
-            chat_event = stream_event_to_chat_event(event)
-            if chat_event is not None:
-                yield chat_event
+        async with self._calling("follow the agent", agent_id):
+            async for event in self._client.sessions.stream(agent_id):
+                chat_event = stream_event_to_chat_event(event)
+                if chat_event is not None:
+                    yield chat_event

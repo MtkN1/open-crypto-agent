@@ -10,10 +10,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx2
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from omnigent_client import OmnigentClient, OmnigentError
+from omnigent_client import OmnigentClient
 from pydantic import BaseModel, Field
 
 from open_crypto_agent.agents import (
@@ -24,6 +23,7 @@ from open_crypto_agent.agents import (
     KeepAlive,
     MessageDone,
     NoAgentError,
+    OmnigentUnavailableError,
     ReasoningDelta,
     Schedule,
     StatusChanged,
@@ -201,7 +201,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 async def _update_installed(agents: Agents) -> None:
     try:
         names = await agents.update_installed()
-    except (AgentError, OmnigentError, httpx2.HTTPError) as error:
+    except AgentError as error:
         log.warning("could not install the agents again: %s", error)
         return
     if names:
@@ -228,8 +228,17 @@ async def _mcp(scope: Scope, receive: Receive, send: Send) -> None:
 
 
 async def agent_error(_request: Request, error: AgentError) -> JSONResponse:
-    """Turn agent errors into HTTP errors with a readable message."""
-    status = 404 if isinstance(error, NoAgentError) else 400
+    """Turn agent errors into HTTP errors with a readable message.
+
+    ``404`` for an unknown agent, ``502`` when Omnigent failed, and ``400``
+    for the rest, like a harness that does not take an effort.
+    """
+    if isinstance(error, NoAgentError):
+        status = 404
+    elif isinstance(error, OmnigentUnavailableError):
+        status = 502
+    else:
+        status = 400
     return JSONResponse(status_code=status, content={"detail": str(error)})
 
 

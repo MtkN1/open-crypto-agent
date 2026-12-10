@@ -137,6 +137,7 @@ class OmnigentEmulator:
         self._clock = itertools.count(1_796_000_000)
         self._down = False
         self._fail_next: int | None = None
+        self._fail_method: tuple[str, int] | None = None
 
     # -- What tests set up and check --------------------------------------
 
@@ -167,6 +168,10 @@ class OmnigentEmulator:
     def fail_next(self, status: int = 500) -> None:
         """Answer the next request with ``status``."""
         self._fail_next = status
+
+    def fail_next_on(self, method: str, status: int = 500) -> None:
+        """Answer the next request with ``method`` with ``status``."""
+        self._fail_method = (method, status)
 
     def add_session(
         self,
@@ -537,9 +542,13 @@ class OmnigentEmulator:
         self, method: str, url: httpx.URL | httpx2.URL, content: bytes
     ) -> tuple[int, Any, AsyncIterator[bytes] | None]:
         self.calls.append((method, url.path))
+        failure = {"error": {"code": "server_error", "message": "boom"}}
         if self._fail_next is not None:
             status, self._fail_next = self._fail_next, None
-            return status, {"error": {"code": "server_error", "message": "boom"}}, None
+            return status, failure, None
+        if self._fail_method is not None and self._fail_method[0] == method:
+            status, self._fail_method = self._fail_method[1], None
+            return status, failure, None
         query = {k: v[-1] for k, v in parse_qs(url.query.decode()).items()}
         parts = url.path.strip("/").split("/")
         if method == "GET" and parts[1:2] == ["sessions"] and parts[3:] == ["stream"]:

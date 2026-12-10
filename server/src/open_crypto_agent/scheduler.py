@@ -152,7 +152,9 @@ class Scheduler:
         while True:
             try:
                 await self.tick()
-            except Exception:
+            except AgentError as error:
                 # Omnigent may be down for a moment. Try again next tick.
+                log.warning("scheduled runs: could not list the agents: %s", error)
+            except Exception:
                 log.exception("scheduled runs: could not check the agents")
             await asyncio.sleep(TICK)
