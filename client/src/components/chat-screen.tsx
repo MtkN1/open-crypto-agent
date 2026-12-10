@@ -1,11 +1,13 @@
 import * as React from "react"
 import {
   ArrowUpIcon,
-  CheckIcon,
   CircleAlertIcon,
-  CopyIcon,
+  MenuIcon,
+  PanelLeftOpenIcon,
   PlusIcon,
   SquareIcon,
+  TimerIcon,
+  XIcon,
 } from "lucide-react"
 import { Streamdown } from "streamdown"
 
@@ -15,6 +17,7 @@ import {
   isActivity,
   ReasoningRow,
 } from "@/components/chat-activity"
+import { CopyButton } from "@/components/copy-button"
 import { HarnessIcon } from "@/components/harness-icon"
 import { ScheduleSelect } from "@/components/schedule-select"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -51,16 +54,18 @@ import {
   listModels,
   sendMessage,
   updateAgent,
+  type AgentChanges,
   type ChatMessage,
   type Agent,
   type Harness,
   type Model,
-  type Schedule,
   type Usage,
 } from "@/lib/api"
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import { harnessInfo } from "@/lib/harnesses"
+import { hotkeyLabel, matchHotkey } from "@/lib/hotkeys"
 import { ROLE_INFO } from "@/lib/roles"
+import { isScheduled } from "@/lib/scheduled"
 import { isWorking, statusLabel } from "@/lib/status"
 import { cn } from "@/lib/utils"
 
@@ -132,12 +137,18 @@ export function ChatScreen({
   onChange,
   onStatus,
   onCreate,
+  sidebarCollapsed,
+  onOpenSidebar,
 }: {
   agent: Agent | null
   onChange: (agent: Agent) => void
   /** The live status of the agent changed. */
   onStatus?: (id: string, status: string) => void
   onCreate: () => void
+  /** The sidebar is hidden on wide screens. */
+  sidebarCollapsed: boolean
+  /** Show the sidebar: the column on wide screens, else the sheet. */
+  onOpenSidebar: (wide: boolean) => void
 }) {
   const [messages, setMessages] = React.useState<ChatMessage[]>([])
   const [draft, setDraft] = React.useState("")
@@ -155,6 +166,16 @@ export function ChatScreen({
   const [workingSince, setWorkingSince] = React.useState<number | null>(() =>
     agent && isWorking(agent.status) ? Date.now() : null
   )
+  // The first history load. Until it ends, the chat shows a spinner, not
+  // the "say hello" text.
+  const [history, setHistory] = React.useState<
+    | { state: "loading" }
+    | { state: "loaded" }
+    | { state: "failed"; error: string }
+  >({ state: "loading" })
+  // True while the live stream is broken and tries again.
+  const [reconnecting, setReconnecting] = React.useState(false)
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const id = agent?.id ?? null
   const ready = id !== null
   // Keep the latest callback without opening the stream again.
@@ -163,14 +184,27 @@ export function ChatScreen({
     onStatusRef.current = onStatus
   })
 
+  const loadHistory = React.useEffectEvent((agentId: string) => {
+    listMessages(agentId)
+      .then((list) => {
+        setMessages(list)
+        setHistory({ state: "loaded" })
+      })
+      .catch((e: Error) => {
+        // After the first load, a failed load keeps the chat as it is.
+        if (history.state === "loaded") setError(e.message)
+        else setHistory({ state: "failed", error: e.message })
+      })
+  })
+
   React.useEffect(() => {
     if (id === null) return
     return followStream(id, {
       onOpen: () => {
-        listMessages(id)
-          .then(setMessages)
-          .catch((e: Error) => setError(e.message))
+        setReconnecting(false)
+        loadHistory(id)
       },
+      onError: () => setReconnecting(true),
       onTextDelta: (delta) => {
         setThinking("")
         setDraft((text) => text + delta)
@@ -191,17 +225,70 @@ export function ChatScreen({
         setWorkingSince((since) =>
           isWorking(next) ? (since ?? Date.now()) : null
         )
-        if (next === "running") return
+        if (next === "running") {
+          // A new turn started, so an old error no longer matters.
+          setError(null)
+          return
+        }
         setDraft("")
         setThinking("")
         // Some items, like a harness error, only reach the stream as a
         // status. Load the history again so they show up.
-        listMessages(id)
-          .then(setMessages)
-          .catch((e: Error) => setError(e.message))
+        loadHistory(id)
       },
     })
   }, [id])
+
+  // Put the cursor in the message box when the chat opens, so people can
+  // type at once. Not on touch screens, where it would open the keyboard.
+  React.useEffect(() => {
+    if (!ready || window.matchMedia("(pointer: coarse)").matches) return
+    inputRef.current?.focus()
+  }, [ready])
+
+  const onEscape = React.useEffectEvent(() => {
+    if (isWorking(status)) void stop()
+  })
+
+  // Keys that work anywhere in the chat, like in other chat apps:
+  // - Esc stops the agent while it works.
+  // - Typing a letter outside the message box moves into the box, and the
+  //   letter goes there.
+  React.useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return
+      const input = inputRef.current
+      if (!input || input.disabled) return
+      // An open dialog, sheet, or menu owns the keys.
+      if (document.querySelector("[role=dialog], [role=alertdialog]")) return
+      if (matchHotkey(event)?.id === "focusInput") {
+        event.preventDefault()
+        input.focus()
+        return
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const editable =
+        target !== input &&
+        target?.closest(
+          "input, textarea, select, [contenteditable=true], [role=menu], [role=listbox]"
+        )
+      if (editable) return
+      if (event.key === "Escape") {
+        onEscape()
+        return
+      }
+      if (target === input) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key.length !== 1) return
+      // Space and Enter on a button or link press it.
+      if (event.key === " " && target?.closest("button, a, [role=button]"))
+        return
+      // Moving the focus during keydown sends the letter to the box.
+      input.focus()
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   async function send(text: string) {
     setError(null)
@@ -225,6 +312,22 @@ export function ChatScreen({
     }
   }
 
+  // The setting that is saving now. Its select is turned off until then.
+  const [saving, setSaving] = React.useState<Setting | null>(null)
+
+  async function save(changes: AgentChanges, what: Setting) {
+    if (id === null) return
+    setSaving(what)
+    setError(null)
+    try {
+      onChange(await updateAgent(id, changes))
+    } catch (e) {
+      setError(`Could not change the ${what}: ${(e as Error).message}`)
+    } finally {
+      setSaving(null)
+    }
+  }
+
   async function stop() {
     if (id === null) return
     setError(null)
@@ -235,6 +338,10 @@ export function ChatScreen({
     }
   }
 
+  // What the person sent last, for the Up key in the message box.
+  const lastSent = messages.findLast(
+    (m) => m.role === "user" && !isScheduled(m)
+  )?.text
   const working = isWorking(status)
   const elapsed = useElapsed(working ? workingSince : null)
   const entries = toEntries(messages)
@@ -244,17 +351,47 @@ export function ChatScreen({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header agent={agent} status={status} onChange={onChange} />
+      <Header
+        agent={agent}
+        status={status}
+        saving={saving}
+        onSave={save}
+        menu={
+          <SidebarButtons collapsed={sidebarCollapsed} onOpen={onOpenSidebar} />
+        }
+      />
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
               {!ready && <NoCoordinator onCreate={onCreate} />}
-              {ready && messages.length === 0 && !draft && !working && (
-                <p className="m-auto text-sm text-muted-foreground">
-                  Say hello to the agent.
-                </p>
+              {ready && history.state === "loading" && (
+                <div className="m-auto" aria-label="Loading the chat">
+                  <Spinner />
+                </div>
               )}
+              {ready && history.state === "failed" && (
+                <div className="m-auto flex flex-col items-center gap-3 text-center text-sm">
+                  <p className="text-destructive">
+                    Could not load the chat: {history.error}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setHistory({ state: "loading" })
+                      if (id !== null) loadHistory(id)
+                    }}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              )}
+              {ready &&
+                history.state === "loaded" &&
+                messages.length === 0 &&
+                !draft &&
+                !working && <EmptyChat agent={agent} />}
               {entries.map((entry, index) =>
                 entry.kind === "message" ? (
                   <MessageScrollerItem
@@ -324,8 +461,36 @@ export function ChatScreen({
         </MessageScroller>
       </MessageScrollerProvider>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
+        {reconnecting && (
+          <Marker className="mb-2" role="status">
+            <MarkerIcon>
+              <Spinner />
+            </MarkerIcon>
+            <MarkerContent>Reconnecting...</MarkerContent>
+          </Marker>
+        )}
+        {error && (
+          <div
+            className="mb-2 flex items-start gap-2 text-sm text-destructive"
+            role="alert"
+          >
+            <p className="min-w-0 flex-1 py-0.5">{error}</p>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss the error"
+              title="Dismiss"
+              onClick={() => setError(null)}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
         <PromptInput
+          // Keep a draft for each agent, so it is there after a switch.
+          draftKey={id ?? undefined}
+          inputRef={inputRef}
+          lastSent={lastSent}
           onSend={send}
           onStop={working ? stop : undefined}
           disabled={!ready}
@@ -334,9 +499,28 @@ export function ChatScreen({
               ? `Message the ${ROLE_INFO[agent.role].label.toLowerCase()}...`
               : "Create a coordinator to start chatting"
           }
+          controls={
+            agent && (
+              <ModelControls agent={agent} saving={saving} onSave={save} />
+            )
+          }
           footer={usage && <UsageLabel usage={usage} />}
         />
       </div>
+    </div>
+  )
+}
+
+/** A chat with no messages yet: who the agent is and what it does. */
+function EmptyChat({ agent }: { agent: Agent | null }) {
+  if (!agent) return null
+  return (
+    <div className="m-auto flex max-w-sm flex-col items-center gap-1 text-center">
+      <h2 className="text-lg font-medium break-all">{agent.name}</h2>
+      <p className="text-sm text-muted-foreground">
+        {ROLE_INFO[agent.role].note}.
+      </p>
+      <p className="text-sm text-muted-foreground">Send a message to start.</p>
     </div>
   )
 }
@@ -346,8 +530,8 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
       <h2 className="text-lg font-medium">No coordinators yet</h2>
       <p className="text-sm text-muted-foreground">
-        A agent is a main agent you chat with. Create one to start chatting. You
-        can have many, each on its own harness.
+        A coordinator is the main agent you chat with. Create one to start
+        chatting. You can have many, each on its own harness.
       </p>
       <Button onClick={onCreate}>
         <PlusIcon />
@@ -357,34 +541,122 @@ function NoCoordinator({ onCreate }: { onCreate: () => void }) {
   )
 }
 
+/** What a setting changes. The name is for error messages. */
+type Setting = "model" | "effort" | "schedule"
+
+type SaveSetting = (changes: AgentChanges, what: Setting) => Promise<void>
+
+/**
+ * Opens the sidebar: the sheet on narrow screens, and the column on wide
+ * screens when it is hidden.
+ */
+function SidebarButtons({
+  collapsed,
+  onOpen,
+}: {
+  collapsed: boolean
+  onOpen: (wide: boolean) => void
+}) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="-ml-1.5 md:hidden"
+        data-sidebar-trigger
+        aria-label="Open the agent list"
+        title="Open the agent list"
+        onClick={() => onOpen(false)}
+      >
+        <MenuIcon />
+      </Button>
+      {collapsed && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-ml-1.5 hidden md:inline-flex"
+          aria-label="Show the sidebar"
+          title={`Show the sidebar (${hotkeyLabel("toggleSidebar")})`}
+          onClick={() => onOpen(true)}
+        >
+          <PanelLeftOpenIcon />
+        </Button>
+      )}
+    </>
+  )
+}
+
 function Header({
   agent,
   status,
-  onChange,
+  saving,
+  onSave,
+  menu,
 }: {
   agent: Agent | null
   status: string
-  onChange: (agent: Agent) => void
+  saving: Setting | null
+  onSave: SaveSetting
+  /** The buttons that open the sidebar. */
+  menu: React.ReactNode
 }) {
   if (!agent) {
     return (
-      <header className="flex h-12 items-center gap-3 border-b px-4">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+        {menu}
         <h1 className="font-medium">Coordinator</h1>
         <span className="text-sm text-muted-foreground">None yet</span>
       </header>
     )
   }
-  return <AgentHeader agent={agent} status={status} onChange={onChange} />
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+      {menu}
+      <h1 className="min-w-0 truncate font-medium" title={agent.name}>
+        {agent.name}
+      </h1>
+      <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
+        {ROLE_INFO[agent.role].label}
+      </span>
+      {agent.harness && (
+        <span className="hidden items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground lg:flex">
+          <HarnessIcon id={agent.harness} className="size-4" />
+          {harnessInfo(agent.harness).label}
+        </span>
+      )}
+      <span
+        className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"
+        data-testid="agent-status"
+      >
+        <AgentStatusIcon status={status} />
+        {statusLabel(status)}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <ScheduleSelect
+          value={agent.schedule}
+          onChange={(schedule) => void onSave({ schedule }, "schedule")}
+          disabled={saving === "schedule"}
+          size="sm"
+          align="end"
+          compact
+        />
+      </div>
+    </header>
+  )
 }
 
-function AgentHeader({
+/**
+ * The model and effort pickers under the message box, like in most chat
+ * apps.
+ */
+function ModelControls({
   agent,
-  status,
-  onChange,
+  saving,
+  onSave,
 }: {
   agent: Agent
-  status: string
-  onChange: (agent: Agent) => void
+  saving: Setting | null
+  onSave: SaveSetting
 }) {
   const [models, setModels] = React.useState<Model[]>([])
   const [harness, setHarness] = React.useState<Harness>()
@@ -415,82 +687,62 @@ function AgentHeader({
       ? listed
       : [currentEffort, ...listed]
 
-  async function change(value: string) {
-    onChange(
-      await updateAgent(agent.id, {
-        model: value === DEFAULT_MODEL ? null : value,
-      })
-    )
-  }
-
-  async function changeSchedule(schedule: Schedule) {
-    onChange(await updateAgent(agent.id, { schedule }))
-  }
-
-  async function changeEffort(value: string) {
-    onChange(
-      await updateAgent(agent.id, {
-        effort: value === DEFAULT_EFFORT ? null : value,
-      })
-    )
-  }
+  const trigger =
+    "min-w-0 border-none bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent"
 
   return (
-    <header className="flex h-12 items-center gap-3 border-b px-4">
-      <h1 className="truncate font-medium">{agent.name}</h1>
-      <span className="text-sm text-muted-foreground">
-        {ROLE_INFO[agent.role].label}
-      </span>
-      {agent.harness && (
-        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <HarnessIcon id={agent.harness} className="size-4" />
-          {harnessInfo(agent.harness).label}
-        </span>
-      )}
-      <span
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        data-testid="agent-status"
+    <div className="flex min-w-0 items-center">
+      <Select
+        value={current}
+        onValueChange={(value) =>
+          void onSave(
+            { model: value === DEFAULT_MODEL ? null : value },
+            "model"
+          )
+        }
+        disabled={saving === "model"}
       >
-        <AgentStatusIcon status={status} />
-        {statusLabel(status)}
-      </span>
-      <div className="ml-auto flex items-center gap-2">
-        <ScheduleSelect
-          value={agent.schedule}
-          onChange={changeSchedule}
-          size="sm"
-          align="end"
-        />
-        <Select value={current} onValueChange={change}>
-          <SelectTrigger size="sm" aria-label="Model">
+        <SelectTrigger size="sm" aria-label="Model" className={trigger}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="start">
+          <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+          {options.map((m) => (
+            <SelectItem key={m.id} value={m.id}>
+              {m.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {efforts.length > 0 && (
+        <Select
+          value={currentEffort}
+          onValueChange={(value) =>
+            void onSave(
+              { effort: value === DEFAULT_EFFORT ? null : value },
+              "effort"
+            )
+          }
+          disabled={saving === "effort"}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label="Reasoning effort"
+            className={trigger}
+          >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent align="end">
-            <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
-            {options.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                {m.name}
+          <SelectContent align="start">
+            <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
+            {efforts.map((e) => (
+              <SelectItem key={e} value={e}>
+                {effortLabel(e)} effort
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {efforts.length > 0 && (
-          <Select value={currentEffort} onValueChange={changeEffort}>
-            <SelectTrigger size="sm" aria-label="Reasoning effort">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectItem value={DEFAULT_EFFORT}>Default effort</SelectItem>
-              {efforts.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {effortLabel(e)} effort
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    </header>
+      )}
+    </div>
   )
 }
 
@@ -505,34 +757,6 @@ function timeLabel(seconds: number): string {
   })
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = React.useState(false)
-  React.useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(timer)
-  }, [copied])
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label={copied ? "Copied" : "Copy"}
-      title={copied ? "Copied" : "Copy"}
-      onClick={() => void copy()}
-    >
-      {copied ? <CheckIcon /> : <CopyIcon />}
-    </Button>
-  )
-}
-
 /** Copy and time under a message. They show when the pointer is on it. */
 function MessageActions({
   message,
@@ -544,7 +768,7 @@ function MessageActions({
   return (
     <div
       className={cn(
-        "flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100",
+        "flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
         align === "end" && "justify-end"
       )}
     >
@@ -577,6 +801,21 @@ function ChatItem({
           </Bubble>
         </MessageContent>
       </Message>
+    )
+  }
+  if (isScheduled(message)) {
+    // The app sent it, not a person. Show a short line, not a bubble, so
+    // the person's own messages stand out.
+    return (
+      <Marker title={message.text}>
+        <MarkerIcon>
+          <TimerIcon />
+        </MarkerIcon>
+        <MarkerContent>
+          Scheduled run
+          {message.created_at !== null && ` · ${timeLabel(message.created_at)}`}
+        </MarkerContent>
+      </Marker>
     )
   }
   if (message.role === "user") {
@@ -618,45 +857,88 @@ function tokens(count: number): string {
 function UsageLabel({ usage }: { usage: Usage }) {
   const parts: string[] = []
   const { context_tokens: used, context_window: size, cost_usd: cost } = usage
+  // The short form for phones: only how full the context is.
+  let short: string | null = null
   if (used !== null && size) {
     const percent = Math.round((used / size) * 100)
+    short = `${percent}%`
     parts.push(`Context ${tokens(used)} / ${tokens(size)} (${percent}%)`)
   } else if (used !== null) {
     parts.push(`Context ${tokens(used)}`)
   }
   if (cost !== null) parts.push(`$${cost.toFixed(2)}`)
   if (parts.length === 0) return null
+  const full = parts.join(" · ")
   return (
     <span
-      className="text-xs text-muted-foreground tabular-nums"
+      className="text-xs whitespace-nowrap text-muted-foreground tabular-nums"
       data-testid="usage"
-      title="Context window used by the last turn, and the cost of this chat"
+      title={`${full}. Context window used by the last turn, and the cost of this chat.`}
     >
-      {parts.join(" · ")}
+      <span className="hidden sm:inline">{full}</span>
+      {short !== null && <span className="sm:hidden">{short}</span>}
     </span>
   )
 }
 
+const DRAFT_PREFIX = "oca.draft."
+
+/** The unsent text for `key`. Kept in this tab only (sessionStorage). */
+function readDraft(key: string | undefined): string {
+  if (key === undefined) return ""
+  try {
+    return sessionStorage.getItem(DRAFT_PREFIX + key) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeDraft(key: string | undefined, text: string) {
+  if (key === undefined) return
+  try {
+    if (text) sessionStorage.setItem(DRAFT_PREFIX + key, text)
+    else sessionStorage.removeItem(DRAFT_PREFIX + key)
+  } catch {
+    // Private mode or full storage. The draft just is not kept.
+  }
+}
+
 function PromptInput({
+  draftKey,
+  inputRef,
+  lastSent,
   onSend,
   onStop,
   disabled = false,
   placeholder,
+  controls,
   footer,
 }: {
+  /** Where to keep the unsent text, like the agent id. */
+  draftKey?: string
+  inputRef?: React.Ref<HTMLTextAreaElement>
+  /** The last message the person sent. The Up key in an empty box brings it back. */
+  lastSent?: string
   onSend: (text: string) => Promise<void>
   /** Set while the agent works. Shows a Stop button. */
   onStop?: () => Promise<void>
   disabled?: boolean
   placeholder: string
-  /** Shown at the bottom left, like the context use. */
+  /** Shown at the bottom left, like the model and effort. */
+  controls?: React.ReactNode
+  /** Shown at the bottom right, before the buttons, like the context use. */
   footer?: React.ReactNode
 }) {
   const [stopping, setStopping] = React.useState(false)
-  const [text, setText] = React.useState("")
+  const [text, setTextState] = React.useState(() => readDraft(draftKey))
   const [sending, setSending] = React.useState(false)
   const formRef = React.useRef<HTMLFormElement>(null)
   const canSend = text.trim().length > 0 && !sending && !disabled
+
+  function setText(next: string) {
+    setTextState(next)
+    writeDraft(draftKey, next)
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -676,10 +958,25 @@ function PromptInput({
     <form ref={formRef} onSubmit={submit}>
       <InputGroup data-disabled={disabled}>
         <InputGroupTextarea
+          ref={inputRef}
           disabled={disabled}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (
+              event.key === "ArrowUp" &&
+              text === "" &&
+              lastSent &&
+              !event.nativeEvent.isComposing &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey
+            ) {
+              event.preventDefault()
+              setText(lastSent)
+              return
+            }
             // Enter sends. Shift+Enter adds a new line. Skip while an IME
             // (for example Japanese input) is still composing.
             if (
@@ -694,35 +991,42 @@ function PromptInput({
           placeholder={placeholder}
           aria-label="Message"
         />
-        <InputGroupAddon align="block-end">
-          {footer}
-          {onStop && (
+        <InputGroupAddon align="block-end" className="gap-2">
+          {controls}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {footer}
+            {onStop && (
+              <InputGroupButton
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                className="rounded-full"
+                disabled={stopping}
+                aria-label="Stop"
+                title="Stop the agent (Esc)"
+                onClick={() => {
+                  setStopping(true)
+                  void onStop().finally(() => setStopping(false))
+                }}
+              >
+                {stopping ? (
+                  <Spinner />
+                ) : (
+                  <SquareIcon className="fill-current" />
+                )}
+              </InputGroupButton>
+            )}
             <InputGroupButton
-              type="button"
-              variant="outline"
+              type="submit"
+              variant="default"
               size="icon-sm"
-              className="ml-auto rounded-full"
-              disabled={stopping}
-              aria-label="Stop"
-              title="Stop the agent"
-              onClick={() => {
-                setStopping(true)
-                void onStop().finally(() => setStopping(false))
-              }}
+              className="rounded-full"
+              disabled={!canSend}
+              aria-label="Send"
             >
-              {stopping ? <Spinner /> : <SquareIcon className="fill-current" />}
+              {sending ? <Spinner /> : <ArrowUpIcon />}
             </InputGroupButton>
-          )}
-          <InputGroupButton
-            type="submit"
-            variant="default"
-            size="icon-sm"
-            className={cn("rounded-full", !onStop && "ml-auto")}
-            disabled={!canSend}
-            aria-label="Send"
-          >
-            {sending ? <Spinner /> : <ArrowUpIcon />}
-          </InputGroupButton>
+          </div>
         </InputGroupAddon>
       </InputGroup>
     </form>

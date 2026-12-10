@@ -186,6 +186,7 @@ function BotsBody({ onChange }: { onChange?: (bots: Bot[]) => void }) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={`Log of ${bot.name}`}
+                  title="Show the log"
                   aria-pressed={logFor === bot.name}
                   className={cn(logFor === bot.name && "bg-muted")}
                   onClick={() =>
@@ -290,6 +291,7 @@ function BotLog({ name }: { name: string }) {
           variant="ghost"
           size="icon-xs"
           aria-label="Load the log again"
+          title="Load the log again"
           disabled={loading}
           onClick={reload}
         >
