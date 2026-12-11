@@ -1,9 +1,14 @@
 # Tools and tasks for running Open Crypto Agent.
 #
 #   mise install                 # install the tools below
-#   mise run start <folder>      # start everything; <folder> is the workspace
+#   mise run up <folder>         # update and start everything; <folder> is
+#                                # the workspace, needed only the first time
+#   mise run up                  # update again; run it at any time
+#   mise run start <folder>      # start everything, without `git pull`
 #   mise run dev <folder>        # the same, with the Vite dev server
 #   mise run stop                # stop everything
+#
+# Write `mise run up`, not `mise up`: `mise up` is `mise upgrade`.
 
 [tools]
 uv = "latest"
@@ -14,6 +19,24 @@ pitchfork = "latest"
 [tasks.install]
 description = "Install the Python and Node.js packages"
 run = ["uv sync", "pnpm install"]
+
+[tasks.up]
+description = "Update and start everything. Run it again at any time"
+usage = '''
+arg "[workspace]" help="The workspace folder. Needed only the first time"
+flag "--host <host>" help="The address the app listens on. Without it, the last one"
+flag "--no-pull" help="Do not run `git pull`"
+flag "--restart-omnigent" help="Restart Omnigent too, after running agents finish their turn"
+flag "--force" help="With --restart-omnigent: do not wait for agents"
+'''
+run = '''
+uv run python -m open_crypto_agent.launch up
+{%- if usage.workspace %} "{{ usage.workspace }}"{% endif %}
+{%- if usage.host %} --host "{{ usage.host }}"{% endif %}
+{%- if usage.no_pull %} --no-pull{% endif %}
+{%- if usage.restart_omnigent %} --restart-omnigent{% endif %}
+{%- if usage.force %} --force{% endif %}
+'''
 
 [tasks.start]
 description = "Build the web client and start everything"
