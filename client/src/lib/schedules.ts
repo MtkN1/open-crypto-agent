@@ -2,6 +2,7 @@
 // The server has the same defaults (Schedule in
 // server/src/open_crypto_agent/agents.py).
 import type { Role, Schedule } from "@/lib/api"
+import i18n from "@/lib/i18n"
 
 /** The Select value for "no scheduled runs". */
 export const OFF = "off"
@@ -22,9 +23,9 @@ export function defaultSchedule(role: Role): Schedule {
 
 /** For example "Every 30 min", "Every hour", or "Every 2 hours". */
 export function intervalLabel(minutes: number): string {
-  if (minutes === 60) return "Every hour"
-  if (minutes > 60 && minutes % 60 === 0) return `Every ${minutes / 60} hours`
-  return `Every ${minutes} min`
+  if (minutes >= 60 && minutes % 60 === 0)
+    return i18n.t("schedule.everyHours", { count: minutes / 60 })
+  return i18n.t("schedule.everyMinutes", { count: minutes })
 }
 
 /** The intervals to offer, with `current` in the list even if it is not one of ours. */

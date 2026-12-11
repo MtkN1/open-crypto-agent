@@ -1,5 +1,6 @@
 import * as React from "react"
 import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { HarnessIcon } from "@/components/harness-icon"
 import { ScheduleSelect } from "@/components/schedule-select"
@@ -37,12 +38,13 @@ import {
 import { DEFAULT_EFFORT, effortLabel, effortOptions } from "@/lib/efforts"
 import {
   harnessInfo,
+  harnessNote,
   isReady,
   isSelectable,
   sortHarnesses,
-  STATUS_TEXT,
+  statusText,
 } from "@/lib/harnesses"
-import { ROLE_INFO, ROLES } from "@/lib/roles"
+import { ROLE_INFO, roleNote, ROLES } from "@/lib/roles"
 import { defaultSchedule } from "@/lib/schedules"
 import { cn } from "@/lib/utils"
 
@@ -82,6 +84,7 @@ export function CreateAgentDialog({
   /** Names of the agents that exist, to pick a free default name. */
   takenNames: string[]
 }) {
+  const { t } = useTranslation()
   const [role, setRole] = React.useState<Role>(initialRole)
   const [harnesses, setHarnesses] = React.useState<Harness[] | null>(null)
   const [harness, setHarness] = React.useState<string>("")
@@ -193,16 +196,14 @@ export function CreateAgentDialog({
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
         >
           <DialogHeader className="shrink-0 pr-6">
-            <DialogTitle>New agent</DialogTitle>
+            <DialogTitle>{t("createAgent.title")}</DialogTitle>
             <DialogDescription>
-              Pick what the agent does and the harness it runs on. You can
-              change the model, the reasoning effort, the scheduled runs, and
-              the name later, but not the role or the harness.
+              {t("createAgent.description")}
             </DialogDescription>
           </DialogHeader>
           <div className="-mx-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-0.5">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="role">Role</Label>
+              <Label htmlFor="role">{t("createAgent.role")}</Label>
               <Select value={role} onValueChange={(v) => setRole(v as Role)}>
                 <SelectTrigger
                   id="role"
@@ -218,14 +219,14 @@ export function CreateAgentDialog({
                     <SelectItem key={r} value={r}>
                       {ROLE_INFO[r].label}
                       <span className="text-muted-foreground">
-                        {ROLE_INFO[r].note}
+                        {roleNote(r)}
                       </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <p id="role-note" className="text-xs text-muted-foreground">
-                {ROLE_INFO[role].note}
+                {roleNote(role)}
               </p>
             </div>
             <HarnessPicker
@@ -236,7 +237,7 @@ export function CreateAgentDialog({
               onShowMoreChange={setShowMore}
             />
             <div className="flex flex-col gap-2">
-              <Label htmlFor="name">Name</Label>
+              <Label htmlFor="name">{t("common.name")}</Label>
               <Input
                 id="name"
                 value={name}
@@ -245,7 +246,7 @@ export function CreateAgentDialog({
               />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="model">Model</Label>
+              <Label htmlFor="model">{t("createAgent.model")}</Label>
               <Select
                 value={model}
                 onValueChange={changeModel}
@@ -255,7 +256,9 @@ export function CreateAgentDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={DEFAULT_MODEL}>Harness default</SelectItem>
+                  <SelectItem value={DEFAULT_MODEL}>
+                    {t("createAgent.harnessDefault")}
+                  </SelectItem>
                   {models.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
                       {m.name}
@@ -267,14 +270,14 @@ export function CreateAgentDialog({
             </div>
             {efforts.length > 0 && (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="effort">Reasoning effort</Label>
+                <Label htmlFor="effort">{t("createAgent.effort")}</Label>
                 <Select value={effort} onValueChange={setEffort}>
                   <SelectTrigger id="effort" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={DEFAULT_EFFORT}>
-                      Harness default
+                      {t("createAgent.harnessDefault")}
                     </SelectItem>
                     {efforts.map((e) => (
                       <SelectItem key={e} value={e}>
@@ -286,7 +289,7 @@ export function CreateAgentDialog({
               </div>
             )}
             <div className="flex flex-col gap-2">
-              <Label htmlFor="schedule">Scheduled runs</Label>
+              <Label htmlFor="schedule">{t("schedule.label")}</Label>
               <ScheduleSelect
                 id="schedule"
                 value={schedule}
@@ -294,8 +297,7 @@ export function CreateAgentDialog({
                 className="w-full"
               />
               <p className="text-xs text-muted-foreground">
-                The app wakes the agent on its own, so it goes on with its work.
-                A run is skipped while the agent is busy.
+                {t("schedule.note")}
               </p>
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
@@ -303,7 +305,7 @@ export function CreateAgentDialog({
           <DialogFooter className="shrink-0">
             <DialogClose asChild>
               <Button type="button" variant="outline">
-                Cancel
+                {t("common.cancel")}
               </Button>
             </DialogClose>
             <Button
@@ -311,7 +313,7 @@ export function CreateAgentDialog({
               disabled={!harness || !name.trim() || creating}
             >
               {creating && <Spinner />}
-              Create
+              {t("common.create")}
             </Button>
           </DialogFooter>
         </form>
@@ -333,6 +335,7 @@ function HarnessPicker({
   showMore: boolean
   onShowMoreChange: (show: boolean) => void
 }) {
+  const { t } = useTranslation()
   if (!harnesses) {
     return (
       <div className="flex justify-center py-6">
@@ -344,14 +347,15 @@ function HarnessPicker({
   const others = harnesses.filter((h) => !isReady(h))
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <Label id="harness-label">Harness</Label>
+      <Label id="harness-label">{t("createAgent.harness")}</Label>
       {ready.length === 0 && (
         <p className="flex items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <span>
-            No harness is ready on this machine. Run{" "}
-            <code className="font-mono">omnigent setup</code> on the host, or
-            pick one that only needs sign-in.
+            <Trans
+              i18nKey="createAgent.noHarness"
+              components={{ code: <code className="font-mono" /> }}
+            />
           </span>
         </p>
       )}
@@ -377,7 +381,9 @@ function HarnessPicker({
                 !showMore && "-rotate-90"
               )}
             />
-            {showMore ? "Hide" : "Show"} {others.length} more that need setup
+            {showMore
+              ? t("createAgent.hideMore", { count: others.length })
+              : t("createAgent.showMore", { count: others.length })}
           </button>
         )}
         {showMore &&
@@ -396,6 +402,8 @@ function HarnessOption({
   harness: Harness
   checked: boolean
 }) {
+  // Draw again when the language changes.
+  useTranslation()
   const info = harnessInfo(harness.id, harness.label)
   const disabled = !isSelectable(harness)
   const id = `harness-${harness.id}`
@@ -417,13 +425,13 @@ function HarnessOption({
         <span className="text-sm font-medium">{info.label}</span>
         {!disabled && (
           <span className="truncate text-xs text-muted-foreground">
-            {info.note ?? harness.id}
+            {harnessNote(harness.id) ?? harness.id}
           </span>
         )}
       </span>
       {!isReady(harness) && (
         <span className="shrink-0 text-xs text-muted-foreground">
-          {STATUS_TEXT[harness.status] ?? harness.status}
+          {statusText(harness.status)}
         </span>
       )}
     </label>

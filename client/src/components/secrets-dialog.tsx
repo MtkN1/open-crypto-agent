@@ -1,5 +1,6 @@
 import { Trash2Icon } from "lucide-react"
 import * as React from "react"
+import { Trans, useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -22,22 +23,37 @@ import {
   type Secret,
   type SecretKind,
 } from "@/lib/api"
+import i18n from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 
-const FIELD_LABELS: Record<string, string> = {
-  api_key: "API key",
-  api_secret: "API secret",
-  passphrase: "Passphrase",
-  private_key: "Private key",
-  address: "Address",
+const FIELDS = [
+  "api_key",
+  "api_secret",
+  "passphrase",
+  "private_key",
+  "address",
+] as const
+
+const KINDS = ["exchange", "exchange-passphrase", "wallet"] as const
+
+/** The name of a field in the app's language, or its id. */
+function fieldLabel(name: string): string {
+  const known = FIELDS.find((f) => f === name)
+  return known ? i18n.t(`secretFields.${known}`) : name
 }
 
-const KIND_NOTES: Record<string, string> = {
-  exchange: "Binance, Bybit, Kraken, and most exchanges",
-  "exchange-passphrase": "OKX, Bitget, KuCoin",
-  wallet: "DEX and DeFi, like Hyperliquid",
+/** The name of a kind in the app's language, or the server's name. */
+function kindName(kind: Pick<SecretKind, "id" | "label">): string {
+  const known = KINDS.find((k) => k === kind.id)
+  return known ? i18n.t(`secretKinds.${known}`) : kind.label
+}
+
+/** A short line on what a kind is for, if there is one. */
+function kindNote(id: string): string | undefined {
+  const known = KINDS.find((k) => k === id)
+  return known && i18n.t(`secretKindNotes.${known}`)
 }
 
 /**
@@ -52,16 +68,13 @@ export function SecretsDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[calc(100svh-2rem)] flex-col sm:max-w-lg">
         <DialogHeader className="shrink-0 pr-6">
-          <DialogTitle>Secrets</DialogTitle>
-          <DialogDescription>
-            Exchange API keys and wallet keys for agents and bots. Agents use
-            them by name. Values are never shown again. To change one, save it
-            again with the same name.
-          </DialogDescription>
+          <DialogTitle>{t("secrets.title")}</DialogTitle>
+          <DialogDescription>{t("secrets.description")}</DialogDescription>
         </DialogHeader>
         {open && <SecretsBody />}
       </DialogContent>
@@ -70,6 +83,7 @@ export function SecretsDialog({
 }
 
 function SecretsBody() {
+  const { t } = useTranslation()
   // `undefined` while loading.
   const [secrets, setSecrets] = React.useState<Secret[]>()
   const [kinds, setKinds] = React.useState<SecretKind[]>()
@@ -109,7 +123,10 @@ function SecretsBody() {
     }
   }
 
-  const kindLabel = (id: string) => kinds?.find((k) => k.id === id)?.label ?? id
+  const kindLabel = (id: string) => {
+    const kind = kinds?.find((k) => k.id === id)
+    return kind ? kindName(kind) : id
+  }
 
   const list = (
     <>
@@ -120,7 +137,7 @@ function SecretsBody() {
           </div>
         )}
         {secrets?.length === 0 && (
-          <p className="text-sm text-muted-foreground">No secrets yet.</p>
+          <p className="text-sm text-muted-foreground">{t("secrets.empty")}</p>
         )}
         {secrets?.map((secret) => (
           <div
@@ -130,8 +147,11 @@ function SecretsBody() {
             {confirming === secret.name ? (
               <>
                 <p className="min-w-0 flex-1">
-                  Delete <span className="font-mono">{secret.name}</span>?
-                  Agents and bots that use it stop working.
+                  <Trans
+                    i18nKey="secrets.confirm"
+                    values={{ name: secret.name }}
+                    components={{ code: <span className="font-mono" /> }}
+                  />
                 </p>
                 <Button
                   type="button"
@@ -139,7 +159,7 @@ function SecretsBody() {
                   size="sm"
                   onClick={() => void remove(secret.name)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
                 <Button
                   type="button"
@@ -147,7 +167,7 @@ function SecretsBody() {
                   size="sm"
                   onClick={() => setConfirming(null)}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
               </>
             ) : (
@@ -164,8 +184,8 @@ function SecretsBody() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={`Delete ${secret.name}`}
-                  title="Delete"
+                  aria-label={t("secrets.deleteName", { name: secret.name })}
+                  title={t("common.delete")}
                   disabled={deleting === secret.name}
                   onClick={() => setConfirming(secret.name)}
                 >
@@ -209,6 +229,7 @@ function SecretForm({
   /** Shown above the form, in the part that scrolls. */
   children: React.ReactNode
 }) {
+  const { t } = useTranslation()
   const [venue, setVenue] = React.useState("")
   const [kindId, setKindId] = React.useState(kinds[0]?.id ?? "exchange")
   const [name, setName] = React.useState("")
@@ -280,9 +301,9 @@ function SecretForm({
     >
       <Scrolling>
         {children}
-        <h3 className="border-t pt-4 font-medium">Add a secret</h3>
+        <h3 className="border-t pt-4 font-medium">{t("secrets.add")}</h3>
         <div className="flex flex-col gap-2">
-          <Label id="secret-kind-label">Kind</Label>
+          <Label id="secret-kind-label">{t("secrets.kind")}</Label>
           <RadioGroup
             aria-labelledby="secret-kind-label"
             value={kind.id}
@@ -300,10 +321,10 @@ function SecretForm({
               >
                 <RadioGroupItem id={`secret-kind-${k.id}`} value={k.id} />
                 <span className="flex min-w-0 flex-col">
-                  <span className="text-sm font-medium">{k.label}</span>
-                  {KIND_NOTES[k.id] && (
+                  <span className="text-sm font-medium">{kindName(k)}</span>
+                  {kindNote(k.id) && (
                     <span className="text-xs text-muted-foreground">
-                      {KIND_NOTES[k.id]}
+                      {kindNote(k.id)}
                     </span>
                   )}
                 </span>
@@ -312,10 +333,10 @@ function SecretForm({
           </RadioGroup>
         </div>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="secret-venue">Exchange or chain</Label>
+          <Label htmlFor="secret-venue">{t("secrets.venue")}</Label>
           <Input
             id="secret-venue"
-            placeholder="For example: binance"
+            placeholder={t("secrets.venuePlaceholder")}
             autoComplete="off"
             value={venue}
             onChange={(e) => changeVenue(e.target.value)}
@@ -324,8 +345,9 @@ function SecretForm({
         {kind.fields.map((field) => (
           <div key={field.name} className="flex flex-col gap-2">
             <Label htmlFor={`secret-${field.name}`}>
-              {FIELD_LABELS[field.name] ?? field.name}
-              {!field.required && " (optional)"}
+              {field.required
+                ? fieldLabel(field.name)
+                : t("secrets.optional", { label: fieldLabel(field.name) })}
             </Label>
             <Input
               id={`secret-${field.name}`}
@@ -350,7 +372,7 @@ function SecretForm({
           </div>
         ))}
         <div className="flex flex-col gap-2">
-          <Label htmlFor="secret-name">Name</Label>
+          <Label htmlFor="secret-name">{t("common.name")}</Label>
           <Input
             id="secret-name"
             placeholder="binance-main"
@@ -370,14 +392,14 @@ function SecretForm({
                 : "text-muted-foreground"
             )}
           >
-            Agents use this name. Lowercase letters, digits, and dashes.
+            {t("secrets.nameHelp")}
           </p>
         </div>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="secret-note">Note (optional)</Label>
+          <Label htmlFor="secret-note">{t("secrets.note")}</Label>
           <Input
             id="secret-note"
-            placeholder="Trade only, no withdrawals"
+            placeholder={t("secrets.notePlaceholder")}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -387,12 +409,16 @@ function SecretForm({
       <DialogFooter className="shrink-0 items-center">
         {saved !== null && (
           <p role="status" className="text-sm text-muted-foreground sm:mr-auto">
-            Saved <span className="font-mono">{saved}</span>.
+            <Trans
+              i18nKey="secrets.saved"
+              values={{ name: saved }}
+              components={{ code: <span className="font-mono" /> }}
+            />
           </p>
         )}
         <Button type="submit" disabled={saving || !nameOk || !filled}>
           {saving && <Spinner />}
-          Save secret
+          {t("secrets.save")}
         </Button>
       </DialogFooter>
     </form>

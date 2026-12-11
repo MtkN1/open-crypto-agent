@@ -1,4 +1,5 @@
 import { CircleAlertIcon } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import { Spinner } from "@/components/ui/spinner"
 import { isWorking, statusLabel } from "@/lib/status"
@@ -16,6 +17,8 @@ export function AgentStatusIcon({
   status: string
   className?: string
 }) {
+  // Draw again when the language changes.
+  useTranslation()
   const label = statusLabel(status)
   if (isWorking(status)) {
     return (

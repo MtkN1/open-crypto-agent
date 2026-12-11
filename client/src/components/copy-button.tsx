@@ -1,17 +1,19 @@
 import * as React from "react"
 import { CheckIcon, CopyIcon } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 
 /** Copy `text`. A check mark shows for a moment after it worked. */
 export function CopyButton({
   text,
-  label = "Copy",
+  label,
 }: {
   text: string
   /** What the button copies, for its name. For example "Copy the output". */
   label?: string
 }) {
+  const { t } = useTranslation()
   const [copied, setCopied] = React.useState(false)
   React.useEffect(() => {
     if (!copied) return
@@ -30,8 +32,8 @@ export function CopyButton({
     <Button
       variant="ghost"
       size="icon-xs"
-      aria-label={copied ? "Copied" : label}
-      title={copied ? "Copied" : label}
+      aria-label={copied ? t("common.copied") : (label ?? t("common.copy"))}
+      title={copied ? t("common.copied") : (label ?? t("common.copy"))}
       onClick={() => void copy()}
     >
       {copied ? <CheckIcon /> : <CopyIcon />}

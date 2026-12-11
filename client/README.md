@@ -12,6 +12,7 @@ It follows the Omnigent web UI, but much smaller:
 - [shadcn/ui](https://ui.shadcn.com/) (Radix) and its chat components:
   Message Scroller, Message, Bubble, Input Group, Dialog, Alert Dialog, Sheet, and Dropdown Menu
 - [Streamdown](https://streamdown.ai/) to show Markdown answers while they stream
+- [i18next](https://www.i18next.com/) and react-i18next for the app's text in several languages
 - [LobeHub icons](https://github.com/lobehub/lobe-icons) (MIT) for harness logos
 
 shadcn/ui copies component code into `client/src/components/ui/`. You own that code.
@@ -53,9 +54,11 @@ client/src/
   lib/api.ts                             Calls to the FastAPI app
   lib/harnesses.ts                       Harness names, logos, and order
   lib/hotkeys.ts                         Keyboard shortcuts (one list for the keys and the dialog)
+  lib/i18n.ts                            The app's languages, and which one to use
+  locales/                               The app's text, one file per language (see locales/README.md)
   lib/scheduled.ts                       Tells scheduled-run messages from a person's messages
   lib/status.ts                          Agent status words (working, waiting, failed)
-  components/app-sidebar.tsx             The left pane: agents by role, rename, delete, theme. A sheet on phones
+  components/app-sidebar.tsx             The left pane: agents by role, rename, delete, language, theme. A sheet on phones
   components/chat-screen.tsx             Chat with an agent. Turned off until one exists
   components/chat-activity.tsx           Thinking and tool calls in the chat
   components/copy-button.tsx             A button that copies text

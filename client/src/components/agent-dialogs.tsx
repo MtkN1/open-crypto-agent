@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import {
   AlertDialog,
@@ -60,6 +61,7 @@ function RenameForm({
   agent: Agent
   onRenamed: (agent: Agent) => void
 }) {
+  const { t } = useTranslation()
   const [name, setName] = React.useState(agent.name)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -79,10 +81,10 @@ function RenameForm({
   return (
     <form onSubmit={save} className="flex flex-col gap-4">
       <DialogHeader>
-        <DialogTitle>Rename agent</DialogTitle>
+        <DialogTitle>{t("agentDialogs.renameTitle")}</DialogTitle>
       </DialogHeader>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="rename">Name</Label>
+        <Label htmlFor="rename">{t("common.name")}</Label>
         <Input
           id="rename"
           value={name}
@@ -95,12 +97,12 @@ function RenameForm({
       <DialogFooter>
         <DialogClose asChild>
           <Button type="button" variant="outline">
-            Cancel
+            {t("common.cancel")}
           </Button>
         </DialogClose>
         <Button type="submit" disabled={!name.trim() || saving}>
           {saving && <Spinner />}
-          Save
+          {t("common.save")}
         </Button>
       </DialogFooter>
     </form>
@@ -117,6 +119,7 @@ export function DeleteAgentDialog({
   onClose: () => void
   onDeleted: (agent: Agent) => void
 }) {
+  const { t } = useTranslation()
   const [deleting, setDeleting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -148,22 +151,25 @@ export function DeleteAgentDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete “{agent?.name}”?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {t("agentDialogs.deleteTitle", { name: agent?.name ?? "" })}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            This deletes the agent and its whole chat for good. You cannot undo
-            it.
+            {t("agentDialogs.deleteText")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={deleting}>
+            {t("common.cancel")}
+          </AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             onClick={remove}
             disabled={deleting}
           >
             {deleting && <Spinner />}
-            Delete
+            {t("common.delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -16,12 +16,11 @@ import pi from "@lobehub/icons-static-svg/icons/pi.svg"
 import qwen from "@lobehub/icons-static-svg/icons/qwen-color.svg"
 
 import type { Harness } from "@/lib/api"
+import i18n from "@/lib/i18n"
 
 export type HarnessInfo = {
   /** The name people see, for example "Claude Code". */
   label: string
-  /** One short line under the name. */
-  note?: string
   /** Icon URL. */
   icon?: string
   /** `true` for a one-color icon that must be inverted in dark mode. */
@@ -33,13 +32,11 @@ export type HarnessInfo = {
 const INFO: Record<string, HarnessInfo> = {
   "claude-native": {
     label: "Claude Code",
-    note: "The Claude Code app, run in a terminal",
     icon: claude,
     rank: 10,
   },
   "claude-sdk": {
     label: "Claude SDK",
-    note: "Claude Code through the Claude Agent SDK",
     icon: claude,
     rank: 15,
   },
@@ -73,12 +70,24 @@ export function harnessInfo(id: string, label?: string | null): HarnessInfo {
   return INFO[id] ?? { label: label || id, rank: 1000 }
 }
 
-/** What each host status means, in words for people. */
-export const STATUS_TEXT: Record<string, string> = {
-  ready: "Ready",
-  "needs-auth": "Needs sign-in",
-  "binary-missing": "Not installed",
-  unavailable: "Not set up",
+/** One short line under the name, in the app's language, if there is one. */
+export function harnessNote(id: string): string | undefined {
+  if (id === "claude-native" || id === "claude-sdk")
+    return i18n.t(`harnessNotes.${id}`)
+  return undefined
+}
+
+/** What a host status means, in words for people. */
+export function statusText(status: string): string {
+  switch (status) {
+    case "ready":
+    case "needs-auth":
+    case "binary-missing":
+    case "unavailable":
+      return i18n.t(`harnessStatus.${status}`)
+    default:
+      return status
+  }
 }
 
 /** Harnesses that work now. */

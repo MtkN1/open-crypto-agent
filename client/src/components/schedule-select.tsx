@@ -1,4 +1,5 @@
 import { TimerIcon, TimerOffIcon } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import {
   Select,
@@ -37,6 +38,7 @@ export function ScheduleSelect({
   /** Show only the icon on small screens (under 640px). */
   compact?: boolean
 }) {
+  const { t } = useTranslation()
   const on = value.enabled
   return (
     <Select
@@ -47,15 +49,15 @@ export function ScheduleSelect({
       <SelectTrigger
         id={id}
         size={size}
-        aria-label="Scheduled runs"
-        title="Scheduled runs: the app wakes the agent on its own. A run is skipped while the agent is busy."
+        aria-label={t("schedule.label")}
+        title={t("schedule.title")}
         className={className}
       >
         {compact ? (
           <SelectValue>
             {on ? <TimerIcon /> : <TimerOffIcon />}
             <span className="hidden sm:inline">
-              {on ? intervalLabel(value.every_minutes) : "No scheduled runs"}
+              {on ? intervalLabel(value.every_minutes) : t("schedule.off")}
             </span>
           </SelectValue>
         ) : (
@@ -65,7 +67,7 @@ export function ScheduleSelect({
       <SelectContent align={align}>
         <SelectItem value={OFF}>
           <TimerOffIcon />
-          No scheduled runs
+          {t("schedule.off")}
         </SelectItem>
         {intervalOptions(value.every_minutes).map((minutes) => (
           <SelectItem key={minutes} value={String(minutes)}>
