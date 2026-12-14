@@ -82,6 +82,21 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
   return next
 }
 
+/**
+ * True if `history` has the message the user sent as `sent`. A message with
+ * a local id has the same text, sent at about the same time or later.
+ */
+function inHistory(history: ChatMessage[], sent: ChatMessage): boolean {
+  if (!sent.id.startsWith("local-"))
+    return history.some((m) => m.id === sent.id)
+  return history.some(
+    (m) =>
+      m.role === "user" &&
+      m.text === sent.text &&
+      (m.created_at ?? 0) >= (sent.created_at ?? 0) - 60
+  )
+}
+
 /** A chat item, or a run of thinking and tool calls between two messages. */
 type Entry =
   | { kind: "message"; message: ChatMessage }
@@ -180,6 +195,12 @@ export function ChatScreen({
   >({ state: "loading" })
   // True while the live stream is broken and tries again.
   const [reconnecting, setReconnecting] = React.useState(false)
+  // Messages the user sent from this screen that the history may not have
+  // yet. Some harnesses (like claude-native) save the message only later
+  // in the turn, and the history is loaded again during the turn (when
+  // the stream opens, or the status changes). Without these, the message
+  // was gone from the chat until the turn ended.
+  const unsavedRef = React.useRef<ChatMessage[]>([])
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const id = agent?.id ?? null
   const ready = id !== null
@@ -192,7 +213,10 @@ export function ChatScreen({
   const loadHistory = React.useEffectEvent((agentId: string) => {
     listMessages(agentId)
       .then((list) => {
-        setMessages(list)
+        unsavedRef.current = unsavedRef.current.filter(
+          (m) => !inHistory(list, m)
+        )
+        setMessages([...list, ...unsavedRef.current])
         setHistory({ state: "loaded" })
       })
       .catch((e: Error) => {
@@ -302,13 +326,13 @@ export function ChatScreen({
       const itemId = await sendMessage(id, text)
       const message: ChatMessage = {
         // Native terminal harnesses (like claude-native) return no id.
-        // Show the message with a local id until the history is loaded
-        // again when the turn ends.
+        // Show the message with a local id until the history has it.
         id: itemId || `local-${crypto.randomUUID()}`,
         role: "user",
         text,
         created_at: Math.floor(Date.now() / 1000),
       }
+      unsavedRef.current.push(message)
       setSentIds((ids) => new Set(ids).add(message.id))
       setMessages((list) => upsert(list, message))
     } catch (e) {
