@@ -82,6 +82,17 @@ function upsert(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
   return next
 }
 
+// For local message ids. Not `crypto.randomUUID()`: browsers have it only
+// in a secure context (HTTPS or localhost), and people also open the app
+// over plain HTTP from another machine.
+let localIds = 0
+
+/** A message id for this page only, for a message the server gave no id. */
+function localId(): string {
+  localIds += 1
+  return `local-${Date.now()}-${localIds}`
+}
+
 /**
  * True if `history` has the message the user sent as `sent`. A message with
  * a local id has the same text, sent at about the same time or later.
@@ -327,7 +338,7 @@ export function ChatScreen({
       const message: ChatMessage = {
         // Native terminal harnesses (like claude-native) return no id.
         // Show the message with a local id until the history has it.
-        id: itemId || `local-${crypto.randomUUID()}`,
+        id: itemId || localId(),
         role: "user",
         text,
         created_at: Math.floor(Date.now() / 1000),
